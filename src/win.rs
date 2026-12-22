@@ -1354,7 +1354,12 @@ impl Win {
     }
 
     pub fn toggle_bookmark(self: &Rc<Self>) {
-        let Some((u, t)) = self.active().and_then(|a| self.s.borrow().tab(a).map(|t| (t.url.clone(), t.label().to_string()))) else { return };
+        if let Some(a) = self.active() {
+            self.bookmark(a)
+        }
+    }
+    pub fn bookmark(self: &Rc<Self>, id: Id) {
+        let Some((u, t)) = self.s.borrow().tab(id).map(|t| (t.url.clone(), t.label().to_string())) else { return };
         if !u.starts_with("http") {
             return;
         }

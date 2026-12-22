@@ -5,10 +5,10 @@ use crate::util::*;
 use crate::views::Pan;
 use crate::win::Win;
 use crate::{address, pages};
-use block2::DynBlock;
+use block2::{DynBlock, RcBlock};
 use objc2::rc::Retained;
 use objc2::runtime::{AnyClass, AnyObject, Bool, NSObject, NSObjectProtocol, ProtocolObject};
-use objc2::{ClassType, DefinedClass, MainThreadOnly, Message, define_class, msg_send};
+use objc2::{AnyThread, ClassType, DefinedClass, MainThreadOnly, Message, define_class, msg_send};
 use objc2_app_kit::*;
 use objc2_foundation::*;
 use objc2_web_kit::*;
@@ -187,6 +187,10 @@ pub fn config(win: &Win, u: &str, ws: Id) -> Option<Retained<WKWebViewConfigurat
         c.setMediaTypesRequiringUserActionForPlayback(WKAudiovisualMediaTypes::Audio);
         let p = c.preferences();
         p.setElementFullscreenEnabled(true);
+        // "Inspect" in the right-click menu.
+        if p.respondsToSelector(objc2::sel!(_setDeveloperExtrasEnabled:)) {
+            let _: () = msg_send![&p, _setDeveloperExtrasEnabled: true];
+        }
         p.setFraudulentWebsiteWarningEnabled(true);
         p.setJavaScriptCanOpenWindowsAutomatically(false);
         p.setInactiveSchedulingPolicy(WKInactiveSchedulingPolicy::Throttle);
@@ -326,7 +330,9 @@ define_class!(
         #[unsafe(method(willOpenMenu:withEvent:))]
         fn menu(&self, m: &NSMenu, e: &NSEvent) {
             let _: () = unsafe { msg_send![super(self), willOpenMenu: m, withEvent: e] };
-            page_menu(*self.ivars(), m)
+            page_menu(*self.ivars(), m);
+            whole_page(*self.ivars(), self, m);
+            tidy(m)
         }
     }
 );
@@ -336,6 +342,7 @@ fn page_menu(win: u64, m: &NSMenu) {
     for i in m.itemArray().iter() {
         let id = i.identifier().map(|s| s.to_string()).unwrap_or_default();
         match id.as_str() {
+            "WKMenuItemIdentifierInspectElement" => i.setTitle(&ns("Inspect")),
             "WKMenuItemIdentifierOpenImageInNewWindow" => i.setTitle(&ns("Open Image in New Tab")),
             "WKMenuItemIdentifierOpenMediaInNewWindow" => i.setTitle(&ns("Open Media in New Tab")),
             "WKMenuItemIdentifierOpenFrameInNewWindow" => i.setTitle(&ns("Open Frame in New Tab")),
@@ -356,6 +363,166 @@ fn page_menu(win: u64, m: &NSMenu) {
             _ => {}
         }
     }
+}
+
+/// What a right-click offers is up to WebKit's names for its items: these belong to a link, a picture, a video or a text field.
+fn is_page(ids: &[String]) -> bool {
+    !ids.iter().any(|i| ["OpenLink", "Image", "Media", "Paste"].iter().any(|k| i.contains(k)))
+}
+
+/// Adds what can be done with the whole page. WebKit offers Reload on empty space only, and nothing on plain text.
+fn whole_page(win: u64, web: &WKWebView, m: &NSMenu) {
+    let ids: Vec<_> = m.itemArray().iter().map(|i| i.identifier().map(|s| s.to_string()).unwrap_or_default()).collect();
+    let Some(w) = app().win(win) else { return };
+    let Some((id, l)) = w.lives().into_iter().find(|(_, l)| std::ptr::eq(&*l.web, web)) else { return };
+    if !is_page(&ids) || l.kind != Kind::Web {
+        return;
+    }
+    for (i, n) in m.itemArray().iter().zip(&ids) {
+        if ["GoBack", "GoForward", "Reload", "Stop"].iter().any(|k| *n == format!("WKMenuItemIdentifier{k}")) {
+            m.removeItem(&i);
+        }
+    }
+    let at = Cell::new(m.itemArray().iter().position(|i| i.identifier().is_some_and(|s| s.to_string().ends_with("InspectElement"))).map_or(m.numberOfItems(), |i| i as isize));
+    let put = |i: &NSMenuItem| {
+        m.insertItem_atIndex(i, at.get());
+        at.set(at.get() + 1);
+    };
+    let line = || if at.get() > 0 && m.itemAtIndex(at.get() - 1).is_some_and(|i| !i.isSeparatorItem()) { put(&NSMenuItem::separatorItem(mtm())) };
+    // The page may be gone by the time an item is chosen.
+    let add = |t: &str, on: bool, f: fn(&Rc<Win>, Id, &Rc<Live>)| {
+        let i = plain(t, move || if let Some((w, l)) = app().win(win).and_then(|w| w.live(id).map(|l| (w, l))) { f(&w, id, &l) });
+        i.setEnabled(on);
+        put(&i)
+    };
+    let u = l.url().unwrap_or_default();
+    let real = u.starts_with("http");
+    line();
+    add("Back", unsafe { web.canGoBack() }, |_, _, l| { unsafe { l.web.goBack() }; });
+    add("Forward", unsafe { web.canGoForward() }, |_, _, l| { unsafe { l.web.goForward() }; });
+    if unsafe { web.isLoading() } {
+        add("Stop", true, |_, _, l| unsafe { l.web.stopLoading() });
+    } else {
+        add("Reload", true, |_, _, l| { unsafe { l.web.reload() }; });
+    }
+    line();
+    add(if app().store.is_bookmarked(&u) { "Remove Bookmark" } else { "Bookmark Page" }, real, |w, id, _| w.bookmark(id));
+    add("Save Page As…", true, |w, _, l| save_page(w, l));
+    add("Select All", true, |_, _, l| { unsafe { NSApplication::sharedApplication(mtm()).sendAction_to_from(objc2::sel!(selectAll:), Some(&l.web), None) }; });
+    line();
+    add("Take Screenshot", true, |w, _, l| screenshot(w, l));
+    add("Share Page…", real, share);
+    line();
+    add("View Page Source", true, |w, id, l| view_source(w, id, l));
+}
+
+/// Drops lines with nothing between them, and those at either end.
+fn tidy(m: &NSMenu) {
+    let mut last: Option<Retained<NSMenuItem>> = None;
+    let mut any = false;
+    for i in m.itemArray().iter().filter(|i| !i.isHidden()) {
+        if !i.isSeparatorItem() {
+            (last, any) = (None, true);
+        } else if last.is_some() || !any {
+            m.removeItem(&i);
+        } else {
+            last = Some(i);
+        }
+    }
+    if let Some(i) = last {
+        m.removeItem(&i);
+    }
+}
+
+/// A file name made from the page's title.
+fn file_name(l: &Live, ext: &str) -> String {
+    let t = unsafe { l.web.title() }.map(|t| t.to_string()).unwrap_or_default();
+    let t: String = t.chars().map(|c| if c == '/' || c == ':' || c.is_control() { '-' } else { c }).take(80).collect();
+    let t = t.trim().trim_start_matches('.');
+    format!("{}.{ext}", if t.is_empty() { "Page" } else { t })
+}
+
+/// Saves the page with its pictures as one file, which Safari opens.
+fn save_page(w: &Rc<Win>, l: &Live) {
+    let (win, name) = (w.id, file_name(l, "webarchive"));
+    let b = RcBlock::new(move |d: *mut NSData, _e: *mut NSError| {
+        let Some(w) = app().win(win) else { return };
+        let Some(d) = (unsafe { Retained::retain(d) }) else { return w.toast("This page could not be saved") };
+        let p = NSSavePanel::savePanel(mtm());
+        p.setNameFieldStringValue(&ns(&name));
+        let q = p.clone();
+        let done = RcBlock::new(move |r: NSModalResponse| {
+            if r == NSModalResponseOK && let Some(u) = q.URL() && let Some(w) = app().win(win) {
+                w.toast(if d.writeToURL_atomically(&u, true) { "Page saved" } else { "The page could not be saved there" });
+            }
+        });
+        p.beginSheetModalForWindow_completionHandler(&w.ns, &done);
+    });
+    unsafe { l.web.createWebArchiveDataWithCompletionHandler(&b) };
+}
+
+/// Pictures the part of the page in view.
+// ponytail: the visible part only; WebKit's snapshots stop at the edge of the view. A PDF export has the whole page.
+fn screenshot(w: &Rc<Win>, l: &Live) {
+    let (win, name) = (w.id, file_name(l, "png"));
+    let b = RcBlock::new(move |i: *mut NSImage, _e: *mut NSError| {
+        let Some(w) = app().win(win) else { return };
+        let png = unsafe { i.as_ref() }
+            .and_then(|i| i.TIFFRepresentation())
+            .and_then(|t| NSBitmapImageRep::imageRepWithData(&t))
+            .and_then(|r| unsafe { r.representationUsingType_properties(NSBitmapImageFileType::PNG, &NSDictionary::new()) });
+        let Some(png) = png else { return w.toast("The screenshot failed") };
+        let p = NSPasteboard::generalPasteboard();
+        p.clearContents();
+        p.setData_forType(Some(&png), unsafe { NSPasteboardTypePNG });
+        let saved = std::fs::write(free_path(&format!("Screenshot {name}")), png.to_vec()).is_ok();
+        w.toast(if saved { "Screenshot copied and saved in Downloads" } else { "Screenshot copied" });
+    });
+    unsafe { l.web.takeSnapshotWithConfiguration_completionHandler(None, &b) };
+}
+
+/// AirDrop, Messages and the rest, next to the pointer.
+fn share(w: &Rc<Win>, _: Id, l: &Rc<Live>) {
+    thread_local!(static PICKER: RefCell<Option<Retained<NSSharingServicePicker>>> = const { RefCell::new(None) });
+    let Some(u) = l.url().and_then(|u| url(&u)) else { return };
+    let p = unsafe { NSSharingServicePicker::initWithItems(NSSharingServicePicker::alloc(), &NSArray::from_slice(&[&**u as &AnyObject])) };
+    let at = l.web.convertPoint_fromView(w.ns.mouseLocationOutsideOfEventStream(), None);
+    let b = l.web.bounds().size;
+    p.showRelativeToRect_ofView_preferredEdge(rect(at.x.clamp(0.0, b.width - 1.0), at.y.clamp(0.0, b.height - 1.0), 1.0, 1.0), &l.web, NSRectEdge::MinY);
+    // Nothing else keeps it while it is open.
+    PICKER.set(Some(p));
+}
+
+/// Shows what the site sent, or the page as it is now where WebKit no longer has that.
+fn view_source(w: &Rc<Win>, id: Id, l: &Rc<Live>) {
+    let win = w.id;
+    let from = l.url().unwrap_or_default();
+    let show = Rc::new(move |s: &str| {
+        let Some(w) = app().win(win) else { return };
+        let new = w.open("about:blank", Some(id), true);
+        let Some(l) = w.live(new) else { return };
+        unsafe { l.web.loadHTMLString_baseURL(&ns(&source_page(&from, s)), None) };
+    });
+    let now = { let l = l.clone(); move |show: Rc<dyn Fn(&str)>| l.eval("document.documentElement.outerHTML", move |s| show(&s.unwrap_or_default())) };
+    if !l.web.respondsToSelector(objc2::sel!(_getMainResourceDataWithCompletionHandler:)) {
+        return now(show);
+    }
+    let b = RcBlock::new(move |d: *mut NSData, _e: *mut NSError| {
+        let sent = unsafe { d.as_ref() }.map(|d| d.to_vec()).filter(|d| !d.is_empty()).and_then(|d| String::from_utf8(d).ok());
+        match sent {
+            Some(s) => show(&s),
+            None => now(show.clone()),
+        }
+    });
+    let _: () = unsafe { msg_send![&l.web, _getMainResourceDataWithCompletionHandler: &*b] };
+}
+/// The source is only ever text here: escaped, and with scripts and loading forbidden besides.
+fn source_page(from: &str, s: &str) -> String {
+    format!(
+        "<!doctype html><meta charset=utf-8><meta http-equiv=Content-Security-Policy content=\"default-src 'none';style-src 'unsafe-inline'\"><meta name=color-scheme content='light dark'><title>Source of {}</title><style>pre{{font:12px/1.5 ui-monospace,monospace;white-space:pre-wrap;overflow-wrap:anywhere;margin:16px}}</style><pre>\n{}</pre>",
+        escape(address::host(from)),
+        escape(s)
+    )
 }
 
 #[derive(Clone, Copy)]
@@ -717,6 +884,13 @@ fn open_elsewhere(win: &Win, u: &str, scheme: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn page_menus() {
+        let v = |s: &[&str]| s.iter().map(|s| format!("WKMenuItemIdentifier{s}")).collect::<Vec<_>>();
+        assert!(is_page(&v(&["Reload", "InspectElement"])) && is_page(&v(&["LookUp", "Copy", "CopyLinkWithHighlight", "SearchWeb", "ShareMenu"])));
+        assert!(!is_page(&v(&["OpenLink"])) && !is_page(&v(&["CopyImage"])) && !is_page(&v(&["DownloadMedia"])) && !is_page(&v(&["Paste"])));
+        assert!(!source_page("https://a.com/<b>", "</pre><script>x</script>").contains("<script"));
+    }
     #[test]
     fn login_field_position() {
         assert_eq!(field_at("10,20.5,1"), Some([10.0, 20.5, 1.0]));

@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Right-click on a page: Back, Forward, Reload, Bookmark Page, Save Page As, Select All, Take Screenshot, Share Page, View Page Source and Inspect, on text as well as on empty space
+
 ## 0.5.0
 
 First public release.
