@@ -3,6 +3,8 @@ mod adblock;
 mod address;
 mod app;
 mod bar;
+mod cookies;
+mod downloads;
 mod ext;
 mod model;
 mod pages;
@@ -89,6 +91,7 @@ fn watch_events() {
                 false
             }
             NSEventType::LeftMouseDown => {
+                w.dls.clicked(&w, ev.locationInWindow());
                 w.pane_clicked(ev.locationInWindow());
                 false
             }
@@ -113,6 +116,10 @@ fn key(w: &Rc<Win>, e: &NSEvent) -> bool {
     const TAB: u16 = 48;
     const ESC: u16 = 53;
     if e.keyCode() == ESC && w.switch.cancel() {
+        return true;
+    }
+    if e.keyCode() == ESC && w.dls.is_open() {
+        w.dls.hide();
         return true;
     }
     if ctrl && e.keyCode() == TAB && app().settings.borrow().recent_tabs {
@@ -270,8 +277,17 @@ fn menus() {
     }
     tabs.push(Some(submenu("Go to Workspace", &go)));
     add("Tabs", tabs);
+    let clear = menu("");
+    for (t, secs) in sidebar::PERIODS {
+        clear.addItem(&plain(t, move || sidebar::clear_history(&app().front().unwrap_or_else(|| app().reopen_window()), t, secs)));
+    }
+    clear.addItem(&NSMenuItem::separatorItem(mtm()));
+    clear.addItem(&on("Other Period…", "\u{8}", shift, |w| w.show_page("history")).unwrap());
     add("History", vec![
         on("Show History", "y", cmd, |w| w.show_page("history")),
+        Some(submenu("Clear History", &clear)),
+        on("Clear Cookies…", "", cmd, |w| w.show_page("cookies")),
+        None,
         on("Bookmark This Page", "d", cmd, |w| w.toggle_bookmark()),
         on("Show Bookmarks", "b", cmd, |w| w.show_page("bookmarks")),
         on("Downloads", "j", cmd, |w| w.show_page("downloads")),

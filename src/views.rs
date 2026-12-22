@@ -2,7 +2,7 @@
 use crate::util::*;
 use objc2::rc::Retained;
 use objc2::Message;
-use objc2::runtime::NSObjectProtocol;
+use objc2::runtime::{NSObjectProtocol, ProtocolObject};
 use objc2::{DefinedClass, MainThreadOnly, define_class, msg_send};
 use objc2_app_kit::*;
 use objc2_core_foundation::{CGFloat, CGPoint, CGRect, CGSize};
@@ -285,6 +285,13 @@ pub trait RowEvents {
     fn draggable(&self) -> bool {
         false
     }
+    /// The file this row stands for. Dragging the row drags the file instead of the row.
+    fn file(&self) -> Option<std::path::PathBuf> {
+        None
+    }
+    fn close_tip(&self) -> &'static str {
+        "Close tab"
+    }
 }
 
 pub struct RowIvars {
@@ -304,6 +311,10 @@ define_class!(
     #[ivars = RowIvars]
     pub struct Row;
     unsafe impl NSObjectProtocol for Row {}
+    unsafe impl NSDraggingSource for Row {
+        #[unsafe(method(draggingSession:sourceOperationMaskForDraggingContext:))]
+        fn mask(&self, _s: &NSDraggingSession, _c: NSDraggingContext) -> NSDragOperation { NSDragOperation::Copy }
+    }
     impl Row {
         #[unsafe(method(isFlipped))]
         fn flipped(&self) -> bool { true }
@@ -354,7 +365,7 @@ impl Row {
         v.addSubview(&v.ivars().icon);
         v.addSubview(&v.ivars().text);
         let e = ev.clone();
-        let close = Btn::new("xmark", 9.0, "Close tab", move || e.close());
+        let close = Btn::new("xmark", 9.0, ev.close_tip(), move || e.close());
         let sound = Btn::new("speaker.wave.2.fill", 10.0, "Pause sound", move || ev.audio());
         for b in [&close, &sound] {
             b.setHidden(true);
@@ -510,7 +521,17 @@ impl Row {
                 }
                 break;
             }
-            if !moved && ev.draggable() && ((p.x - start.x).abs() > 5.0 || (p.y - start.y).abs() > 5.0) {
+            let far = (p.x - start.x).abs() > 5.0 || (p.y - start.y).abs() > 5.0;
+            if far && let Some(f) = ev.file() {
+                let u = NSURL::fileURLWithPath(&ns(&f.to_string_lossy()));
+                let i = NSDraggingItem::initWithPasteboardWriter(<NSDraggingItem as objc2::AnyThread>::alloc(), ProtocolObject::from_ref(&*u));
+                let at = me.convertPoint_fromView(p, None);
+                let img = me.ivars().icon.image();
+                unsafe { i.setDraggingFrame_contents(rect(at.x - 16.0, at.y - 16.0, 32.0, 32.0), img.as_deref().map(|i| i as &objc2::runtime::AnyObject)) };
+                me.beginDraggingSessionWithItems_event_source(&NSArray::from_retained_slice(&[i]), e, ProtocolObject::from_ref(&*me));
+                return ev.drag(p);
+            }
+            if !moved && ev.draggable() && far {
                 moved = true;
                 layer(&me).setZPosition(100.0);
                 me.setAlphaValue(0.8);

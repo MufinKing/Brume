@@ -71,6 +71,15 @@ pub fn same_page(a: &str, b: &str) -> bool {
     if app(a) || app(b) { a == b } else { !key(a).0.is_empty() && key(a) == key(b) }
 }
 
+/// The site a host belongs to, as WebKit groups cookies: `mail.google.com` is part of `google.com`.
+pub fn site(host: &str) -> String {
+    let h = host.trim_end_matches('.').to_lowercase();
+    if h.parse::<std::net::IpAddr>().is_ok() {
+        return h;
+    }
+    psl::domain_str(&h).map(str::to_string).unwrap_or(h)
+}
+
 /// Whether two addresses belong to one site.
 // ponytail: compares the last two labels, so everything under co.uk counts as one site; use the public suffix list if that matters.
 pub fn same_site(a: &str, b: &str) -> bool {
@@ -167,6 +176,9 @@ mod tests {
         assert_eq!(host("https://u:p@www.a.com:80/x?y"), "www.a.com");
         assert_eq!(pretty("https://www.a.com/x"), "a.com");
         assert_eq!(pretty("brume://history"), "History");
+        for (h, s) in [("mail.google.com", "google.com"), ("a.b.co.uk", "b.co.uk"), ("localhost", "localhost"), ("127.0.0.1", "127.0.0.1"), ("", "")] {
+            assert_eq!(site(h), s);
+        }
         for u in ["about:blank#://bank.com", "data:text/html,x://bank.com", "://bank.com", "a b://bank.com"] {
             assert_eq!(host(u), "", "{u}");
             assert!(!pretty(u).starts_with("bank"));

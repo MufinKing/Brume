@@ -152,6 +152,59 @@ impl RowEvents for Ev {
     }
 }
 
+/// The handle on a page of a split.
+struct Grip(u64, Id);
+impl RowEvents for Grip {
+    fn click(&self) {
+        if let Some(m) = self.menu() {
+            m.popUpMenuPositioningItem_atLocation_inView(None, NSEvent::mouseLocation(), None);
+        }
+    }
+    fn close(&self) {}
+    fn audio(&self) {}
+    fn menu(&self) -> Option<Retained<NSMenu>> {
+        let (m, win, id) = (menu(""), self.0, self.1);
+        m.addItem(&plain("Take Out of Split", on(win, id, |w, id| w.take_out(id))));
+        m.addItem(&plain("Rotate Split", on(win, id, rotate)));
+        m.addItem(&NSMenuItem::separatorItem(mtm()));
+        m.addItem(&plain("Close Tab", on(win, id, |w, id| w.close_tab(id, false))));
+        Some(m)
+    }
+    fn draggable(&self) -> bool {
+        true
+    }
+    fn drag(&self, p: CGPoint) {
+        with(self.0, |w| {
+            // In compact mode, the tabs come out to be dropped on.
+            w.mouse_at(p);
+            w.side.show_drop(w, self.1, p)
+        })
+    }
+    fn dropped(&self, p: CGPoint) {
+        with(self.0, |w| {
+            w.side.finish_drop(w, self.1, p);
+            // Puts the handle back where it was.
+            w.layout(false)
+        })
+    }
+}
+pub fn grip(win: u64, id: Id) -> Retained<Pan> {
+    let v = Pan::new(rect(0.0, 0.0, 46.0, 18.0));
+    v.ivars().fixed.set(true);
+    layer(&v).setCornerRadius(9.0);
+    fill(&v, Some(&NSColor::windowBackgroundColor().colorWithAlphaComponent(0.85)));
+    let r = Row::new(Rc::new(Grip(win, id)));
+    r.setFrame(v.bounds());
+    r.update(RowData { text: "Drag to move this page or take it out of the split. Click for options".into(), symbol: "ellipsis", mini: true, ..Default::default() });
+    v.addSubview(&r);
+    v
+}
+fn rotate(w: &Rc<Win>, id: Id) {
+    if let Some(x) = w.s.borrow_mut().splits.iter_mut().find(|x| x.tabs.contains(&id)) { x.stacked = !x.stacked }
+    w.refresh(false);
+    w.animate_layout()
+}
+
 impl Sidebar {
     pub fn new(win: u64) -> Sidebar {
         let pan = Pan::new(rect(0.0, 0.0, 240.0, 800.0));
@@ -178,7 +231,7 @@ impl Sidebar {
         let clip = Pan::new(rect(0.0, 0.0, 0.0, 0.0));
         layer(&clip).setMasksToBounds(true);
         let bottom = Pan::new(rect(0.0, 0.0, 0.0, 0.0));
-        let dl = Btn::new("arrow.down.circle", 14.0, "Downloads", move || with(win, |w| w.show_page("downloads")));
+        let dl = Btn::new("arrow.down.circle", 14.0, "Downloads", move || with(win, |w| w.dls.toggle(w)));
         let add = Btn::new("plus", 13.0, "New…", move || with(win, |w| {
             let m = add_menu(w);
             m.popUpMenuPositioningItem_atLocation_inView(None, CGPoint::new(0.0, -8.0), Some(&w.side.add));
@@ -267,6 +320,10 @@ impl Sidebar {
         self.toggle.set_on(w.compact.get());
     }
 
+    /// Where the downloads button is, in the coordinates of `v`.
+    pub fn downloads_at(&self, v: &NSView) -> objc2_core_foundation::CGRect {
+        self.dl.convertRect_toView(self.dl.bounds(), Some(v))
+    }
     pub fn refresh_downloads(&self) {
         let d = app().downloads.borrow();
         let run: Vec<f64> = d.iter().filter(|d| d.state == "running").map(|d| d.progress()).collect();
@@ -408,6 +465,7 @@ impl Sidebar {
                         Some("bookmarks") => "bookmark",
                         Some("downloads") => "arrow.down.circle",
                         Some("extensions") => "puzzlepiece.extension",
+                        Some("cookies") => "hand.raised",
                         Some(_) => "gearshape",
                         None if t.url.starts_with("webkit-extension:") => "puzzlepiece.extension",
                         None => "globe",
@@ -795,17 +853,36 @@ impl Sidebar {
             _ => (q.x > size.width + 10.0, q.x < -10.0),
         };
         if page {
-            let base = s.active().filter(|a| *a != id)?;
+            let cur = s.active()?;
+            let base = match w.pane_at(p) {
+                Some(b) if b != id => b,
+                // Over its own page or between two: nothing to do.
+                _ if s.split_of(cur).is_some_and(|x| x.tabs.contains(&id)) => return None,
+                // The page in view goes beside the one used before it.
+                _ => s.recent().into_iter().find(|t| *t != id)?,
+            };
             let a = w.area.convertPoint_fromView(p, None);
-            let b = w.area.bounds().size;
-            let (x, y) = (a.x / b.width, a.y / b.height);
-            let stacked = !(0.25..=0.75).contains(&y) && (0.2..0.8).contains(&x);
+            // Next to one page of a split, or in half of the whole area.
+            let f = w.live(base).filter(|_| w.visible().contains(&base)).map_or(w.area.bounds(), |l| l.pane.frame());
+            let (o, b) = (f.origin, f.size);
+            let (x, y) = ((a.x - o.x) / b.width, (a.y - o.y) / b.height);
+            // A split that stays keeps its direction.
+            let stacked = s.split_of(base).filter(|x| x.tabs.iter().filter(|t| **t != id).count() > 1).map(|x| x.stacked);
+            let stacked = stacked.unwrap_or(!(0.25..=0.75).contains(&y) && (0.2..0.8).contains(&x));
             let before = if stacked { y < 0.5 } else { x < 0.4 };
             let (hw, hh) = (b.width / 2.0, b.height / 2.0);
-            let r = if stacked { rect(0.0, if before { 0.0 } else { hh }, b.width, hh) } else { rect(if before { 0.0 } else { hw }, 0.0, hw, b.height) };
+            let r = if stacked { rect(o.x, o.y + if before { 0.0 } else { hh }, b.width, hh) } else { rect(o.x + if before { 0.0 } else { hw }, o.y, hw, b.height) };
             return Some((Drop::Split { base, stacked, before }, self.pan.convertRect_fromView(r, Some(&w.area))));
         }
         if away {
+            return None;
+        }
+        // Back on the line it shares with the rest of its split: nothing changes.
+        let mates = s.split_of(id).map(|x| x.tabs.clone()).unwrap_or_default();
+        if mates.iter().filter(|m| **m != id).filter_map(|m| self.rows.borrow().get(&Key::Tab(*m)).cloned()).any(|r| {
+            let (q, b) = (r.convertPoint_fromView(p, None), r.bounds().size);
+            !r.isHiddenOrHasHiddenAncestor() && q.x >= 0.0 && q.y >= 0.0 && q.x < b.width && q.y < b.height
+        }) {
             return None;
         }
         if side == 2 {
@@ -922,6 +999,10 @@ impl Sidebar {
         match t {
             Some((Drop::Split { base, stacked, before }, _)) => {
                 w.refresh(true);
+                // Moving within a split: out first, or it would count as already there.
+                if w.s.borrow().split_of(base).is_some_and(|x| x.tabs.contains(&id)) {
+                    w.s.borrow_mut().unsplit(id);
+                }
                 w.split(base, id, Some(stacked));
                 if before {
                     if let Some(x) = w.s.borrow_mut().splits.iter_mut().find(|x| x.tabs.contains(&base) && x.tabs.contains(&id)) {
@@ -936,6 +1017,7 @@ impl Sidebar {
             Some((Drop::Place { section, folder, before }, _)) => {
                 w.s.borrow_mut().place(id, section, folder, before);
                 w.refresh(true);
+                w.take_out(id);
             }
             None => w.refresh(true),
         }
@@ -1141,11 +1223,7 @@ fn tab_menu(w: &Rc<Win>, id: Id) -> Retained<NSMenu> {
             w.s.borrow_mut().unsplit(id);
             w.select(id)
         });
-        add("Rotate Split", |w, id| {
-            if let Some(x) = w.s.borrow_mut().splits.iter_mut().find(|x| x.tabs.contains(&id)) { x.stacked = !x.stacked }
-            w.refresh(false);
-            w.animate_layout()
-        });
+        add("Rotate Split", rotate);
     } else if s.active().is_some_and(|a| a != id) {
         add("Split with Current Tab", |w, id| if let Some(a) = w.active() { w.split(a, id, None) });
     }
@@ -1162,6 +1240,8 @@ fn tab_menu(w: &Rc<Win>, id: Id) -> Retained<NSMenu> {
     } else {
         add("Remove Tab", |w, id| w.close_tab(id, true));
     }
+    line();
+    layout_items(&m, w);
     m
 }
 
@@ -1221,17 +1301,17 @@ fn ws_menu(w: &Rc<Win>, id: Id) -> Retained<NSMenu> {
     m.addItem(&plain("Rename Workspace…", on(win, id, rename_ws)));
     let c = menu("");
     for (i, (n, a, _)) in COLORS.iter().enumerate() {
-        let it = plain(n, move || with(win, |w| {
-            if let Some(x) = w.s.borrow_mut().ws_mut(id) { x.color = i }
-            w.refresh(false);
-            w.repaint();
-            w.layout(false)
-        }));
+        let it = plain(n, move || with(win, |w| set_color(w, id, i)));
         let img = symbol("circle.fill", 12.0).and_then(|s| s.imageWithSymbolConfiguration(&NSImageSymbolConfiguration::configurationWithHierarchicalColor(&rgba(*a, 1.0))));
         it.setImage(img.as_deref());
         it.setState(if x.color == i { NSControlStateValueOn } else { NSControlStateValueOff });
         c.addItem(&it);
     }
+    c.addItem(&NSMenuItem::separatorItem(mtm()));
+    let own = plain("Your Own…", move || with(win, |w| pick_color(w, id, false)));
+    own.setState(if x.color >= COLORS.len() { NSControlStateValueOn } else { NSControlStateValueOff });
+    c.addItem(&own);
+    c.addItem(&plain("Second Colour…", move || with(win, |w| pick_color(w, id, true))));
     m.addItem(&submenu("Colour", &c));
     let c = menu("");
     for (n, i) in ICONS {
@@ -1247,11 +1327,66 @@ fn ws_menu(w: &Rc<Win>, id: Id) -> Retained<NSMenu> {
     sep.setState(if x.profile.is_some() { NSControlStateValueOn } else { NSControlStateValueOff });
     if !w.private { m.addItem(&sep); }
     m.addItem(&NSMenuItem::separatorItem(mtm()));
+    layout_items(&m, w);
+    m.addItem(&NSMenuItem::separatorItem(mtm()));
     m.addItem(&plain("New Workspace…", move || with(win, new_ws)));
     if w.s.borrow().workspaces.len() > 1 {
         m.addItem(&plain("Delete Workspace…", on(win, id, delete_ws)));
     }
     m
+}
+
+pub fn set_color(w: &Rc<Win>, ws: Id, c: usize) {
+    if let Some(x) = w.s.borrow_mut().ws_mut(ws) { x.color = c }
+    w.refresh(false);
+    w.repaint();
+    w.layout(false)
+}
+
+/// Opens macOS's colour wheel, which also has a pipette, on the start or the end of a workspace's gradient.
+pub fn pick_color(w: &Rc<Win>, ws: Id, end: bool) {
+    // The panel does not keep its target alive.
+    thread_local!(static PICK: RefCell<Option<Retained<Action>>> = const { RefCell::new(None) });
+    let Some(old) = w.s.borrow().workspaces.iter().find(|x| x.id == ws).map(|x| x.color) else { return };
+    let (a, z) = accent(old);
+    // Until a second colour is chosen, it follows the first.
+    let follow = old < COLORS.len() || old == free_one(a);
+    let p = NSColorPanel::sharedColorPanel(mtm());
+    // Setting the colour below must not reach the workspace picked for before.
+    unsafe { p.setTarget(None) };
+    p.setShowsAlpha(false);
+    p.setContinuous(true);
+    p.setMode(NSColorPanelMode::Wheel);
+    p.setColor(&rgba(if end { z } else { a }, 1.0));
+    let (win, q) = (w.id, p.clone());
+    let act = Action::new(move || {
+        let Some(c) = q.color().colorUsingColorSpace(&NSColorSpace::sRGBColorSpace()) else { return };
+        let c = [c.redComponent(), c.greenComponent(), c.blueComponent()];
+        with(win, |w| set_color(w, ws, if end { free(a, c) } else if follow { free_one(c) } else { free(c, z) }))
+    });
+    unsafe {
+        p.setTarget(Some(&act));
+        p.setAction(Some(objc2::sel!(fire:)));
+    }
+    PICK.set(Some(act));
+    p.makeKeyAndOrderFront(None);
+}
+
+/// The layout switches people change often, so they need no trip to the settings.
+fn layout_items(m: &NSMenu, w: &Rc<Win>) {
+    let win = w.id;
+    let add = |t: &str, on: bool, f: fn(&Rc<Win>)| {
+        let i = plain(t, move || with(win, |w| f(w)));
+        i.setState(if on { NSControlStateValueOn } else { NSControlStateValueOff });
+        m.addItem(&i);
+    };
+    add("Compact Mode", w.compact.get(), |w| w.toggle_compact());
+    if !on_top() {
+        add("Icons Only", narrow(), |_| {
+            { let mut s = app().settings.borrow_mut(); s.icons_only = !s.icons_only }
+            app().settings_changed()
+        });
+    }
 }
 
 /// Gives a workspace its own cookies, or returns it to the shared ones. Its tabs reload.
@@ -1316,12 +1451,44 @@ fn delete_ws(w: &Rc<Win>, id: Id) {
     });
 }
 
+/// Periods offered for clearing the history, in seconds up to now. 0 is all of it.
+pub const PERIODS: [(&str, i64); 5] = [("Last Hour…", 3600), ("Last 24 Hours…", 86400), ("Last 7 Days…", 604800), ("Last 4 Weeks…", 2419200), ("All of It…", 0)];
+
+pub fn clear_history(w: &Rc<Win>, title: &str, secs: i64) {
+    let from = if secs == 0 { 0 } else { crate::store::now() - secs };
+    let n = app().store.count_history(from, i64::MAX);
+    if n == 0 {
+        return w.toast("Nothing in the history for that period");
+    }
+    let win = w.id;
+    let what = if n == 1 { "1 page".to_string() } else { format!("{n} pages") };
+    ask(&w.ns, &format!("Delete {what} from the history?"), &format!("{} This can't be undone.", title.replace('…', ".")), &["Delete", "Cancel"], None, move |i, _| if i == 0 {
+        app().store.clear_history(from, i64::MAX);
+        app().forget_unused_sites();
+        with(win, |w| w.toast("History cleared"));
+        // An open History page would still list them.
+        for w in app().wins() {
+            for (id, l) in w.lives() {
+                if w.tab_url(id).is_some_and(|u| u.starts_with("brume://history")) { unsafe { l.web.reload() }; }
+            }
+        }
+    });
+}
+
 fn add_menu(w: &Rc<Win>) -> Retained<NSMenu> {
     let m = menu("");
     let win = w.id;
     m.addItem(&plain("New Tab", move || with(win, |w| w.bar.open(w, false))));
     m.addItem(&plain("New Folder…", move || with(win, |w| new_folder(w, None))));
     m.addItem(&plain("New Workspace…", move || with(win, new_ws)));
+    m.addItem(&NSMenuItem::separatorItem(mtm()));
+    let c = menu("");
+    for (t, secs) in PERIODS {
+        c.addItem(&plain(t, move || with(win, |w| clear_history(w, t, secs))));
+    }
+    c.addItem(&plain("Other Period…", move || with(win, |w| w.show_page("history"))));
+    m.addItem(&submenu("Clear History", &c));
+    m.addItem(&plain("Clear Cookies…", move || with(win, |w| w.show_page("cookies"))));
     m.addItem(&NSMenuItem::separatorItem(mtm()));
     for (t, p) in [("Bookmarks", "bookmarks"), ("History", "history"), ("Extensions", "extensions"), ("Settings", "settings")] {
         m.addItem(&plain(t, move || with(win, |w| w.show_page(p))));
@@ -1350,6 +1517,15 @@ fn site_menu(w: &Rc<Win>) -> Retained<NSMenu> {
     let i = add("Block Ads on This Site", web && app().settings.borrow().block_ads, |w| w.toggle_ads_here());
     i.setState(if web && app().blocks_ads(&u) { NSControlStateValueOn } else { NSControlStateValueOff });
     add("Clear Cookies and Data…", web, |w| w.clear_site_data());
+    let site = address::site(address::host(&u));
+    let kept = app().settings.borrow().keep_cookies.contains(&site);
+    let i = plain("Always Keep This Site's Cookies", move || with(win, |w| {
+        app().keep_cookies(&site, !kept);
+        w.toast(&if kept { format!("A cleanup may now clear {site}") } else { format!("A cleanup never clears {site}") })
+    }));
+    i.setEnabled(web && !w.private);
+    i.setState(if kept { NSControlStateValueOn } else { NSControlStateValueOff });
+    m.addItem(&i);
     m.addItem(&NSMenuItem::separatorItem(mtm()));
     add("Zoom In", true, |w| w.zoom(Some(1.1)));
     add("Zoom Out", true, |w| w.zoom(Some(1.0 / 1.1)));

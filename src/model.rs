@@ -293,6 +293,13 @@ impl Session {
         self.splits.retain(|s| s.tabs.len() > 1);
     }
 
+    /// Takes a tab out of its split. Gives the tab to show if it was the one in use: a neighbour, which stays in view.
+    pub fn take_out(&mut self, id: Id) -> Option<Id> {
+        let mate = self.split_of(id)?.tabs.iter().copied().find(|t| *t != id);
+        self.unsplit(id);
+        mate.filter(|_| self.active() == Some(id))
+    }
+
     pub fn add_workspace(&mut self, name: &str, icon: &str, color: usize) -> Id {
         let id = self.new_id();
         self.workspaces.push(Workspace { id, name: name.into(), icon: icon.into(), color, profile: None, active: None });
@@ -432,6 +439,11 @@ mod tests {
             assert!(s.split_with(t[0], t[i], None));
         }
         assert!(!s.split_with(t[0], t[4], None));
+        s.activate(t[2]);
+        assert_eq!((s.take_out(t[1]), s.take_out(t[1]), s.take_out(t[2])), (None, None, Some(t[0])));
+        for i in [2, 1] {
+            assert!(s.split_with(t[0], t[i], None));
+        }
         s.remove(&[t[1], t[2]]);
         assert_eq!(s.split_of(t[0]).unwrap().tabs, vec![t[0], t[3]]);
         s.unsplit(t[3]);

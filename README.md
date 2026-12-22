@@ -11,8 +11,12 @@ A light Mac browser with vertical tabs, **written in Rust**. It has no engine of
 ## Features
 
 - **Vertical tabs** with workspaces, Essentials, pinned tabs and folders
-- **Your layout**: tabs on the left, on the right or on top, a sidebar with only icons, and settings for tab height, spacing, corners and color
-- **Split view** (up to 4 pages), **Glance** previews and **compact mode**
+- **Your layout**: tabs on the left, on the right or on top, a sidebar with only icons, and settings for tab height, spacing and corners. Right-click a tab for **compact mode** or icons only
+- **Any color you want** for each workspace, from a color wheel or picked from the screen, with a second one for a gradient
+- **Split view** (up to 4 pages): drag a tab onto the page to split, drag a page by its top handle to move it or take it out
+- **Glance** previews of links
+- **Downloads** in a small list you can drag files from, straight onto a page
+- **History and cookies you clear your way**: a period, before or after a date, or only the cookies of sites you rarely use
 - **Extensions** made for Chrome and Firefox, added from the Chrome Web Store with one click ([which ones work](#extensions))
 - **Ad and tracker blocker** built in
 - **Unused tabs go to sleep** to free memory
@@ -95,7 +99,12 @@ Each update is signed, and Brume refuses a package whose signature is wrong. Run
 | `⇧⌘D` / `⌘D` | Pin the tab / bookmark the page |
 | `⌥`-click a link | Glance preview |
 | `⌘`-click a link | Open in a background tab |
+| `⌘J` | Downloads page |
+| `⇧⌘⌫` | Clear a period of the history |
+| Right-click a tab | Compact mode, icons only and more |
 | Drag a tab onto the page | Split view |
+| Drag a split page's handle onto the tabs | Take it out of the split |
+| Drag a file from the downloads list | Drop it on a page or in Finder |
 | Drag a tab to the top | Essentials |
 
 ## Extensions
@@ -129,6 +138,8 @@ Extensions added this way do not update themselves.
 - Once a day, Brume asks GitHub for the latest version. You can turn that off in Settings.
 - What you search for goes to the search engine you chose. Search suggestions are off by default, since they send what you type.
 - Adding an extension from the store downloads it from Google.
+- **History > Clear History** deletes the last hour, day, week or four weeks, everything, or any period you choose.
+- **History > Clear Cookies…** lists the sites you rarely visit and clears their cookies and data. Sites you visit often, bookmarked, pinned or open in a tab are left alone, and so are those you mark **Always keep**.
 
 ## Build from source
 

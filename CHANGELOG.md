@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- Compact mode and icons only in the right-click menu of tabs and of the sidebar
+- Any color for a workspace, from the color wheel or picked from the screen, with an optional second color
+- Clear the history for a period, before or after a date
+- Clear the cookies of rarely visited sites only, with a list of sites to always keep
+- Downloads open in a small list to open files or drag them onto a page
+- Split view: drag the open tab too, move a page by its handle, or drag it onto the tabs to take it out
+
 ## 0.4.0
 
 First public release.

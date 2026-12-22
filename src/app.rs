@@ -458,6 +458,31 @@ impl App {
         }
     }
 
+    /// Opens, shows, cancels or takes off the list the download with this number.
+    pub fn download_act(&self, n: usize, what: &str) {
+        let Some((path, task, id, from)) = self.downloads.borrow().iter().find(|d| d.n == n).map(|d| (d.path.clone(), d.task.clone(), d.id, address::host(&d.url).to_string())) else { return };
+        let package = matches!(path.extension().and_then(|e| e.to_str()), Some("xpi" | "crx"));
+        let file = NSURL::fileURLWithPath(&ns(&path.to_string_lossy()));
+        let front = self.front();
+        let gone = !path.exists();
+        match what {
+            "open" | "reveal" if gone => if let Some(w) = front { w.toast("This file was moved or deleted") },
+            "install" | "open" if package || what == "install" => if let Some(w) = front { self.ext.offer_install(&w, path, &from) },
+            // macOS marks downloads and checks them itself when they are opened.
+            "open" => if !NSWorkspace::sharedWorkspace().openURL(&file) && let Some(w) = front { w.toast("No app can open this file") },
+            "reveal" => NSWorkspace::sharedWorkspace().activateFileViewerSelectingURLs(&NSArray::from_retained_slice(&[file])),
+            "cancel" => if let Some(t) = task {
+                unsafe { t.cancel(None) };
+                self.download_ended(id, "cancelled");
+            },
+            "remove" => {
+                self.downloads.borrow_mut().retain(|d| d.n != n || d.state == "running");
+                self.wins().iter().for_each(|w| w.refresh_downloads());
+            }
+            _ => {}
+        }
+    }
+
     // --- traces on disk ---
 
     /// Deletes the separate logins of a workspace that no longer uses them.
@@ -468,6 +493,14 @@ impl App {
             let b = RcBlock::new(|e: *mut NSError| if let Some(e) = unsafe { e.as_ref() } { eprintln!("separate logins: {}", e.localizedDescription()) });
             unsafe { WKWebsiteDataStore::removeDataStoreForIdentifier_completionHandler(&u, &b, mtm()) };
         });
+    }
+    pub fn keep_cookies(&self, host: &str, on: bool) {
+        let h = address::site(host);
+        self.settings.borrow_mut().keep_cookies.retain(|x| *x != h);
+        if on && !h.is_empty() {
+            self.settings.borrow_mut().keep_cookies.push(h);
+        }
+        self.save_settings();
     }
     /// Removes icons and zoom levels of sites that are no longer in the history, bookmarks or tabs.
     pub fn forget_unused_sites(&self) {

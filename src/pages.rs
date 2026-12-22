@@ -77,6 +77,7 @@ fn state() -> Value {
     }
     json!({
         "settings": &*s, "engines": address::ENGINES.map(|e| e.0), "suggests": (0..address::ENGINES.len()).map(|i| address::suggest_url(i, "").is_some()).collect::<Vec<_>>(), "version": env!("CARGO_PKG_VERSION"),
+        "colors": COLORS.map(|c| json!({"name": c.0, "a": c.1.map(|v| v * 100.0), "z": c.2.map(|v| v * 100.0)})),
         "zen": store::zen_places().is_some(), "awake": awake, "tabs": total,
     })
 }
@@ -101,8 +102,9 @@ fn handle(b: &Value, r: Reply) {
                     "margin" => s.margin = v.as_f64().unwrap_or(8.0).clamp(0.0, 24.0),
                     "corners" => s.corners = v.as_f64().unwrap_or(10.0).clamp(0.0, 24.0),
                     "row" => s.row = v.as_f64().unwrap_or(36.0).clamp(28.0, 48.0),
-                    "tint" => s.tint = v.as_f64().unwrap_or(1.0).clamp(0.0, 2.0),
+                    "tint" => s.tint = v.as_f64().unwrap_or(1.0).clamp(0.0, 3.0),
                     "top_bar" => s.top_bar = v.as_bool().unwrap_or(false),
+                    "cookie_visits" => s.cookie_visits = v.as_i64().unwrap_or(10).clamp(1, 1000),
                     "updates" => s.updates = v.as_bool().unwrap_or(true),
                     "ext_icons" => s.ext_icons = v.as_bool().unwrap_or(true),
                     "new_tab_button" => s.new_tab_button = v.as_bool().unwrap_or(true),
@@ -135,9 +137,34 @@ fn handle(b: &Value, r: Reply) {
             app().forget_unused_sites();
             ok()
         }
-        "clear_history" => {
-            app().store.clear_history();
-            app().forget_unused_sites();
+        "count_history" | "clear_history" => {
+            // Both ends are asked for: a missing one must not turn into "everything".
+            let (Some(from), Some(to)) = (b["from"].as_i64(), b["to"].as_i64()) else { return send(&r, json!({"error": "no period"})) };
+            if b["cmd"] == "count_history" {
+                json!({"n": app().store.count_history(from, to)})
+            } else {
+                let n = app().store.clear_history(from, to);
+                app().forget_unused_sites();
+                json!({"n": n})
+            }
+        }
+        "cookies" => return crate::cookies::list(move |v| send(&r, v)),
+        "clear_cookies" => {
+            let names = b["names"].as_array().into_iter().flatten().filter_map(|n| n.as_str()).map(str::to_string).collect();
+            return crate::cookies::clear(names, move |v| send(&r, v));
+        }
+        "keep_cookies" => {
+            app().keep_cookies(&text("name"), b["on"].as_bool().unwrap_or(false));
+            ok()
+        }
+        "color" => {
+            if let Some(w) = win {
+                let ws = w.s.borrow().ws;
+                match b["pick"].as_str() {
+                    Some(p) => crate::sidebar::pick_color(&w, ws, p == "end"),
+                    None => crate::sidebar::set_color(&w, ws, (b["preset"].as_u64().unwrap_or(0) as usize).min(COLORS.len() - 1)),
+                }
+            }
             ok()
         }
         "clear_sites" => {
@@ -179,26 +206,8 @@ fn handle(b: &Value, r: Reply) {
             let d = app().downloads.borrow();
             json!(d.iter().map(|d| json!({"id": d.n.to_string(), "extension": matches!(d.path.extension().and_then(|e| e.to_str()), Some("xpi" | "crx")), "name": d.path.file_name().unwrap_or_default().to_string_lossy(), "state": d.state, "progress": d.progress(), "from": address::pretty(&d.url)})).collect::<Vec<_>>())
         }
-        "reveal" | "cancel" | "install" => {
-            let n: usize = text("id").parse().unwrap_or(0);
-            let (path, task, id, from) = {
-                let d = app().downloads.borrow();
-                match d.iter().find(|d| d.n == n) {
-                    Some(d) => (d.path.clone(), d.task.clone(), d.id, address::host(&d.url).to_string()),
-                    None => return send(&r, ok()),
-                }
-            };
-            if b["cmd"] == "install" {
-                if let Some(w) = win {
-                    app().ext.offer_install(&w, path, &from);
-                }
-            } else if b["cmd"] == "reveal" {
-                let u = NSURL::fileURLWithPath(&ns(&path.to_string_lossy()));
-                NSWorkspace::sharedWorkspace().activateFileViewerSelectingURLs(&NSArray::from_retained_slice(&[u]));
-            } else if let Some(t) = task {
-                unsafe { t.cancel(None) };
-                app().download_ended(id, "cancelled");
-            }
+        "open_file" | "reveal" | "cancel" | "install" => {
+            app().download_act(text("id").parse().unwrap_or(0), b["cmd"].as_str().map_or("", |c| if c == "open_file" { "open" } else { c }));
             ok()
         }
         "extensions" => {

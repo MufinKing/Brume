@@ -1,6 +1,7 @@
 //! One browser window: its tabs, panes, overlays and layout.
 use crate::app::app;
 use crate::bar::{FindBar, Switcher, UrlBar};
+use crate::downloads::Downloads;
 use crate::model::{Id, Section, Session};
 use crate::sidebar::Sidebar;
 use crate::util::*;
@@ -134,6 +135,7 @@ pub struct Win {
     pub bar: UrlBar,
     pub find: FindBar,
     pub switch: Switcher,
+    pub dls: Downloads,
     toast: Retained<Pan>,
     toast_text: Retained<NSTextField>,
     toast_n: Cell<u64>,
@@ -147,6 +149,8 @@ pub struct Win {
     parked: RefCell<HashMap<Id, Retained<AnyObject>>>,
     pub glance: RefCell<Option<Glance>>,
     dividers: RefCell<Vec<Retained<Pan>>>,
+    /// The handle on each page of a split, to move it or take it out.
+    grips: RefCell<Vec<Retained<Pan>>>,
     pub compact: Cell<bool>,
     pub reveal: Cell<bool>,
     private_data: OnceCell<Retained<WKWebsiteDataStore>>,
@@ -235,6 +239,8 @@ impl Win {
         root.addSubview(&bar.shade);
         let switch = Switcher::new(id);
         root.addSubview(&switch.pan);
+        let dls = Downloads::new(id);
+        root.addSubview(&dls.pan);
         let toast = Pan::new(rect(0.0, 0.0, 10.0, 34.0));
         layer(&toast).setCornerRadius(17.0);
         fill(&toast, Some(&white(0.1, 0.92)));
@@ -258,13 +264,14 @@ impl Win {
         };
         let compact = app_compact();
         let w = Rc::new(Win {
-            id, private, ns: nsw, root, tint, grad, area, empty, side, bar, find, switch, toast, toast_text, offer, offer_n: Cell::new(0),
+            id, private, ns: nsw, root, tint, grad, area, empty, side, bar, find, switch, dls, toast, toast_text, offer, offer_n: Cell::new(0),
             toast_n: Cell::new(0),
             s: RefCell::new(s),
             lives: RefCell::default(),
             parked: RefCell::default(),
             glance: RefCell::default(),
             dividers: RefCell::default(),
+            grips: RefCell::default(),
             compact: Cell::new(compact),
             reveal: Cell::new(false),
             private_data: OnceCell::new(),
@@ -349,6 +356,9 @@ impl Win {
         self.find.pan.setFrame(rect(p.origin.x + a.width - 348.0, p.origin.y + 10.0, 336.0, 40.0));
         self.bar.shade.setFrame(rect(0.0, 0.0, b.width, b.height));
         self.bar.layout();
+        if self.dls.is_open() {
+            self.dls.place(self);
+        }
         self.place_toast();
         self.place_lights();
     }
@@ -658,6 +668,22 @@ impl Win {
         }
     }
 
+    /// Takes a tab out of its split. The other pages stay in view.
+    pub fn take_out(self: &Rc<Self>, id: Id) {
+        if self.s.borrow().split_of(id).is_none() {
+            return;
+        }
+        let next = self.s.borrow_mut().take_out(id);
+        match next {
+            Some(t) => self.select(t),
+            None => {
+                self.refresh(true);
+                self.layout(false);
+            }
+        }
+        self.toast("Taken out of the split view");
+    }
+
     // --- events from web views ---
 
     pub fn web_changed(self: &Rc<Self>, id: Id, key: &str) {
@@ -913,7 +939,7 @@ impl Win {
                 l.pane.removeFromSuperview();
             }
         }
-        for d in self.dividers.borrow_mut().drain(..) {
+        for d in self.dividers.borrow_mut().drain(..).chain(self.grips.borrow_mut().drain(..)) {
             d.removeFromSuperview();
         }
         self.empty.setHidden(!shown.tabs.is_empty());
@@ -941,6 +967,13 @@ impl Win {
                 let c = self.s.borrow().cur_ws().color;
                 ring.setBorderWidth(if n > 1 && Some(*id) == active { 2.0 } else { 0.0 });
                 ring.setBorderColor(Some(&rgba(accent(c).0, 0.9).CGColor()));
+                if n > 1 {
+                    let g = crate::sidebar::grip(self.id, *id);
+                    g.setFrameOrigin(CGPoint::new((l.clip.bounds().size.width - g.frame().size.width) / 2.0, 5.0));
+                    g.setAutoresizingMask(NSAutoresizingMaskOptions::ViewMinXMargin | NSAutoresizingMaskOptions::ViewMaxXMargin);
+                    l.clip.addSubview(&g);
+                    self.grips.borrow_mut().push(g);
+                }
                 if new {
                     l.pane.setAlphaValue(0.0);
                     let p = l.pane.clone();
@@ -1003,14 +1036,17 @@ impl Win {
         if shown.len() < 2 || self.glance.borrow().is_some() || !self.bar.shade.isHidden() {
             return;
         }
-        for id in shown {
-            let Some(l) = self.live(id) else { continue };
-            let q = l.pane.convertPoint_fromView(p, None);
-            let b = l.pane.bounds().size;
-            if q.x >= 0.0 && q.y >= 0.0 && q.x < b.width && q.y < b.height && Some(id) != self.active() {
-                return self.select(id);
-            }
+        if let Some(id) = self.pane_at(p).filter(|id| Some(*id) != self.active()) {
+            self.select(id);
         }
+    }
+    /// The page at a point of the window.
+    pub fn pane_at(&self, p: CGPoint) -> Option<Id> {
+        self.visible().into_iter().find(|id| {
+            let Some(l) = self.live(*id) else { return false };
+            let (q, b) = (l.pane.convertPoint_fromView(p, None), l.pane.bounds().size);
+            q.x >= 0.0 && q.y >= 0.0 && q.x < b.width && q.y < b.height
+        })
     }
 
     // --- glance ---
@@ -1384,6 +1420,7 @@ impl Win {
 
     pub fn refresh_downloads(self: &Rc<Self>) {
         self.side.refresh_downloads();
+        self.dls.refresh(self);
     }
 
     pub fn print(&self) {

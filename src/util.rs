@@ -48,7 +48,23 @@ pub const COLORS: [(&str, [f64; 3], [f64; 3]); 8] = [
     ("Iris", [0.56, 0.46, 0.94], [0.78, 0.58, 0.96]),
     ("Rose", [0.94, 0.44, 0.66], [0.98, 0.64, 0.72]),
 ];
+/// Colours of the user's own share the number that names a preset: this bit, then 24 bits for the start and for the end.
+const FREE: usize = 1 << 48;
+pub fn free(a: [f64; 3], z: [f64; 3]) -> usize {
+    let rgb = |c: [f64; 3]| c.iter().fold(0, |n, v| n << 8 | (v.clamp(0.0, 1.0) * 255.0).round() as usize);
+    FREE | rgb(a) << 24 | rgb(z)
+}
+/// One colour of the user's own, with an end that goes with it.
+pub fn free_one(a: [f64; 3]) -> usize {
+    // Rounded first, so the same colour always gives the same end.
+    let (a, _) = accent(free(a, a));
+    free(a, a.map(|v| v + (1.0 - v) * 0.3))
+}
 pub fn accent(i: usize) -> ([f64; 3], [f64; 3]) {
+    if i >= FREE {
+        let rgb = |n: usize| [n >> 16, n >> 8, n].map(|v| (v & 255) as f64 / 255.0);
+        return (rgb(i >> 24), rgb(i));
+    }
     let c = COLORS[i % COLORS.len()];
     (c.1, c.2)
 }
@@ -413,6 +429,14 @@ mod tests {
         // Other tests run beside this one, so only the lower bound is tight.
         assert!((0.1..10.0).contains(&(b.1 - a.1)), "{}", b.1 - a.1);
         assert_eq!(usage(-1), (0, 0.0));
+    }
+    #[test]
+    fn free_colours_survive() {
+        let (a, z) = ([1.0, 0.2, 0.0], [0.0, 0.4, 1.0]);
+        assert_eq!(accent(free(a, z)), (a, z));
+        assert_eq!(accent(3), (COLORS[3].1, COLORS[3].2));
+        let one = free_one([0.123, 0.5, 0.9]);
+        assert_eq!(free_one(accent(one).0), one);
     }
     #[test]
     fn only_small_bitmaps_are_read() {

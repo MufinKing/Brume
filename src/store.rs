@@ -99,6 +99,10 @@ pub struct Settings {
     pub suggest: bool,
     /// Page zoom by host, where it is not 100%.
     pub zooms: std::collections::BTreeMap<String, f64>,
+    /// Sites whose cookies a cleanup never touches.
+    pub keep_cookies: Vec<String>,
+    /// Visits from which a site counts as often used, and keeps its cookies.
+    pub cookie_visits: i64,
     pub filters_updated: u64,
     /// Look for new versions of Brume once a day.
     pub updates: bool,
@@ -117,7 +121,7 @@ impl Settings {
 }
 impl Default for Settings {
     fn default() -> Self {
-        Settings { engine: 0, sleep_minutes: 10, block_ads: true, ad_exceptions: vec![], sidebar_width: 240.0, compact: false, compact_hide: 0, tabs: 0, icons_only: false, margin: 8.0, corners: 10.0, row: 36.0, tint: 1.0, top_bar: false, ext_icons: true, new_tab_button: true, close_left: false, recent_tabs: false, motion: false, look: 0, no_track: true, offer_passwords: true, passkeys: false, suggest: false, zooms: Default::default(), filters_updated: 0, updates: true, update_later: String::new() }
+        Settings { engine: 0, sleep_minutes: 10, block_ads: true, ad_exceptions: vec![], sidebar_width: 240.0, compact: false, compact_hide: 0, tabs: 0, icons_only: false, margin: 8.0, corners: 10.0, row: 36.0, tint: 1.0, top_bar: false, ext_icons: true, new_tab_button: true, close_left: false, recent_tabs: false, motion: false, look: 0, no_track: true, offer_passwords: true, passkeys: false, suggest: false, zooms: Default::default(), keep_cookies: vec![], cookie_visits: 10, filters_updated: 0, updates: true, update_later: String::new() }
     }
 }
 
@@ -166,8 +170,20 @@ impl Store {
     pub fn forget(&self, url: &str) {
         self.run("DELETE FROM history WHERE url=?1", params![url]);
     }
-    pub fn clear_history(&self) {
-        self.run("DELETE FROM history", []);
+    /// Deletes pages last visited from `from` up to, but not at, `to`. Returns how many.
+    pub fn clear_history(&self, from: i64, to: i64) -> usize {
+        self.run("DELETE FROM history WHERE last>=?1 AND last<?2", params![from, to])
+    }
+    pub fn count_history(&self, from: i64, to: i64) -> i64 {
+        self.0.query_row("SELECT COUNT(*) FROM history WHERE last>=?1 AND last<?2", params![from, to], |r| r.get(0)).unwrap_or(0)
+    }
+    /// Every page in the history and how often it was visited.
+    pub fn visits(&self) -> Vec<(String, i64)> {
+        let q = || self.0.prepare("SELECT url,visits FROM history")?.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<rusqlite::Result<_>>();
+        q().unwrap_or_else(|e| {
+            eprintln!("database: {e}");
+            vec![]
+        })
     }
     pub fn is_bookmarked(&self, url: &str) -> bool {
         self.0.query_row("SELECT 1 FROM bookmarks WHERE url=?1", [url], |_| Ok(())).is_ok()
@@ -323,8 +339,19 @@ mod tests {
         assert_eq!((g.len(), g[0].bookmarked), (1, true));
         s.bookmark("https://github.com/", "", false);
         assert!(!s.is_bookmarked("https://github.com/"));
-        s.clear_history();
+        s.clear_history(0, i64::MAX);
         assert!(s.history("", 9).is_empty());
+    }
+
+    #[test]
+    fn clears_a_period() {
+        let s = mem();
+        for t in [100, 200, 300] {
+            s.run("INSERT INTO history VALUES(?1,'',2,?2)", params![format!("https://{t}"), t]);
+        }
+        assert_eq!((s.count_history(200, 300), s.clear_history(200, 300)), (1, 1));
+        assert_eq!(s.visits().len(), 2);
+        assert_eq!((s.clear_history(300, i64::MAX), s.clear_history(0, 100), s.history("", 9).len()), (1, 0, 1));
     }
 
     #[test]

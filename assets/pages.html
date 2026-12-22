@@ -24,6 +24,10 @@ button.x{border:0;background:none;color:var(--dim);padding:4px 8px}
 button:disabled{opacity:.5;cursor:default}
 :focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 input[type=search]{width:100%;border:1px solid var(--line);background:var(--card);border-radius:10px;padding:9px 14px;margin-bottom:12px}
+input[type=datetime-local]{border:1px solid var(--line);background:var(--card);border-radius:8px;padding:4px 8px}
+[hidden]{display:none!important}
+.bar{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin-bottom:12px}
+.dot{width:24px;height:24px;border-radius:50%;padding:0;margin:0 0 0 6px}
 input[type=checkbox]{appearance:none;width:38px;height:22px;border-radius:11px;background:var(--line);position:relative;cursor:pointer;transition:background .18s;flex:none;margin:0}
 input[type=checkbox]::after{content:"";position:absolute;width:18px;height:18px;border-radius:50%;background:#fff;top:2px;left:2px;transition:transform .18s;box-shadow:0 1px 2px #0004}
 input[type=checkbox]:checked{background:var(--accent)}
@@ -45,7 +49,7 @@ progress{width:110px;accent-color:var(--accent)}
 const call=async(cmd,x={})=>JSON.parse(await webkit.messageHandlers.brume.postMessage(JSON.stringify({cmd,...x})));
 const el=(t,p={},...c)=>{const e=document.createElement(t);for(const k in p)k.startsWith('on')?e[k]=p[k]:k in e?e[k]=p[k]:e.setAttribute(k,p[k]);e.append(...c.filter(x=>x!=null));return e};
 const main=document.querySelector('main');
-const names={settings:'Settings',extensions:'Extensions',bookmarks:'Bookmarks',history:'History',downloads:'Downloads'};
+const names={settings:'Settings',extensions:'Extensions',bookmarks:'Bookmarks',history:'History',downloads:'Downloads',cookies:'Cookies'};
 const page=location.host in names?location.host:'settings';
 document.title=names[page];
 document.querySelector('nav').append(...Object.entries(names).map(([k,v])=>{const a=el('a',{href:'brume://'+k},v);if(k==page)a.setAttribute('aria-current','page');return a}));
@@ -80,7 +84,9 @@ async function settings(s){
     el('h2',{},'Appearance'),
     set('Theme','Websites that have a dark version follow it.',pick([[0,'Same as macOS'],[1,'Light'],[2,'Dark']],c.look,'Theme',v=>put('look',v))),
     set('Show extension icons',iconsNote,toggle(c.ext_icons,'Show extension icons',v=>put('ext_icons',v))),
-    set('Color strength','How much of the workspace’s color the window shows. Right-click a workspace to pick its color.',pick([[0,'None'],[.5,'Light'],[1,'Normal'],[1.8,'Strong']],c.tint,'Color strength',v=>put('tint',v))),
+    el('div',{className:'set'},el('div',{},'Colors of this workspace',el('p',{},'Pick one, or any two with the color wheel and its pipette.'),el('div',{className:'bar',style:'margin:10px 0 0 -6px'},...s.colors.map((k,i)=>el('button',{className:'dot',title:k.name,'aria-label':k.name,style:`background:linear-gradient(135deg,rgb(${k.a.map(v=>v+'%')}),rgb(${k.z.map(v=>v+'%')}))`,onclick:()=>call('color',{preset:i})})))),
+      el('button',{onclick:()=>call('color',{pick:'start'})},'Color…'),el('button',{onclick:()=>call('color',{pick:'end'})},'Second color…')),
+    set('Color strength','How much of the workspace’s color the window shows.',pick([[0,'None'],[.5,'Light'],[1,'Normal'],[1.8,'Strong'],[2.6,'Very strong']],c.tint,'Color strength',v=>put('tint',v))),
     set('Space around the page','',pick([[0,'None'],[4,'Small'],[8,'Normal'],[14,'Large']],c.margin,'Space around the page',v=>put('margin',v))),
     set('Page corners','',pick([[0,'Square'],[6,'Slightly round'],[10,'Round'],[16,'Very round']],c.corners,'Page corners',v=>put('corners',v))),
     set('Smooth animations','Also when macOS is set to reduce motion.',toggle(c.motion,'Smooth animations',v=>put('motion',v))),
@@ -97,7 +103,8 @@ async function settings(s){
     set('Passkeys from your phone (experimental)','Lets sites ask for a passkey, which you use by scanning a code with your phone. The part that talks to the phone has not had an independent security review. Applies to tabs opened from now on.',toggle(c.passkeys,'Passkeys from your phone',v=>put('passkeys',v))),
     set('Ask sites not to track me','Sends Global Privacy Control, the successor of Do Not Track. Applies to tabs opened from now on.',toggle(c.no_track,'Ask sites not to track me',v=>put('no_track',v))),
     ...c.ad_exceptions.map(h=>set(h,'Ads allowed on this site.',el('button',{onclick:()=>put('ad_exceptions',h)},'Block again'))),
-    set('Cookies and site data','Signs you out of every site.',confirmBtn('Clear…','Click again to clear',async b=>{await call('clear_sites');b.textContent='Cleared'})),
+    set('Cookies of sites you rarely use','Shows them first. Sites you visit often, bookmark, pin or choose to keep stay signed in.',el('button',{onclick:()=>call('page',{name:'cookies'})},'Review…')),
+    set('All cookies and site data','Signs you out of every site, also those you always keep.',confirmBtn('Clear…','Click again to clear',async b=>{await call('clear_sites');b.textContent='Cleared'})),
     el('h2',{},'Bring your things'),
     el('div',{className:'set'},el('div',{},'Import from Zen',zenNote),zen),
     el('h2',{},'Updates'),
@@ -120,6 +127,35 @@ function listing(cmd,del,extra){
   }
   body.append(q,...extra?[extra(load)]:[],box);load();
 }
+// Clears a period of the history. The first click counts, the second deletes exactly what was counted.
+function clearing(load){
+  let armed;
+  const date=l=>el('input',{type:'datetime-local','aria-label':l,onchange:()=>rest()}),from=date('From'),to=date('To');
+  const own=el('span',{className:'dim',hidden:true},'From ',from,' to ',to),note=el('p',{className:'dim','aria-live':'polite'});
+  const rest=(t='')=>{armed=null;clearTimeout(rest.t);b.textContent='Clear…';note.textContent=t||(own.hidden?'':'Leave one side empty for everything before or after a date.')};
+  const last=pick([[3600,'Last hour'],[86400,'Last 24 hours'],[604800,'Last 7 days'],[2419200,'Last 4 weeks'],[0,'All of it'],[-1,'Other period…']],3600,'Period to clear',v=>{own.hidden=v!=-1;rest()});
+  const at=i=>i.value?new Date(i.value).getTime()/1000:null,END=2**52;
+  const range=()=>{const v=+last.value;
+    if(v!=-1)return{from:v?Math.floor(Date.now()/1000)-v:0,to:END};
+    return at(from)==null&&at(to)==null?null:{from:at(from)??0,to:at(to)??END}};
+  const b=el('button',{onclick:async()=>{
+    if(armed){const r=armed;rest();const {n}=await call('clear_history',r);rest(n==1?'Deleted 1 page.':`Deleted ${n} pages.`);return load()}
+    // A half-typed date reads as empty, which would mean "no limit" and delete far too much.
+    if(!own.hidden&&(from.validity.badInput||to.validity.badInput))return rest('Finish the date, or empty it.');
+    const r=range();if(!r)return rest('Choose at least one date.');
+    const {n}=await call('count_history',r);if(!n)return rest('Nothing in the history for that period.');
+    armed=r;b.textContent=n==1?'Delete 1 page?':`Delete ${n} pages?`;rest.t=setTimeout(rest,6000)}},'Clear…');
+  return el('div',{},el('div',{className:'bar'},last,own,b),note);
+}
+async function cookies(){
+  const v=await call('cookies'),kept=v.sites.filter(s=>s.why),rest=v.sites.filter(s=>!s.why);
+  const row=s=>el('div',{className:'row'},el('a',{},el('b',{},s.name),el('span',{},s.why=='Visited often'||!s.why?(s.visits==1?'1 visit':s.visits+' visits'):s.why)),
+    el('span',{},'Always keep'),toggle(s.always,'Always keep '+s.name,on=>call('keep_cookies',{name:s.name,on}).then(cookies)));
+  body.replaceChildren(el('p',{className:'dim'},'Clears the cookies and data of sites that matter less, and signs you out of them. Sites you visit often, bookmarked, pinned or open in a tab are left alone, and so are those you always keep.'),
+    set('Visited often means','Counted from your history.',pick([[3,'3 visits or more'],[5,'5 visits or more'],[10,'10 visits or more'],[25,'25 visits or more'],[50,'50 visits or more']],v.min,'Visited often means',n=>call('set',{key:'cookie_visits',value:n}).then(cookies))),
+    el('div',{className:'set'},el('div',{},rest.length==1?'1 site to clear':rest.length+' sites to clear'),rest.length?confirmBtn('Clear them…','Click again to clear',()=>call('clear_cookies',{names:rest.map(s=>s.name)}).then(cookies)):null),
+    ...rest.length?[el('h2',{},'Will be cleared'),...rest.map(row)]:[],...kept.length?[el('h2',{},'Will be kept'),...kept.map(row)]:[]);
+}
 let had;
 async function downloads(){
   const v=await call('downloads'),k=JSON.stringify(v.map(d=>[d.id,d.state]));
@@ -128,6 +164,7 @@ async function downloads(){
   else{had=k;body.replaceChildren(...v.length?v.map(d=>el('div',{className:'set'},el('div',{},d.name,el('p',{className:d.state=='failed'?'bad':''},d.state=='running'?'From '+d.from:d.state=='done'?'Saved in Downloads':d.state=='failed'?'Failed':'Cancelled')),
     d.state=='running'?el('progress',{max:1,value:d.progress,'aria-label':'Progress'}):null,
     d.state=='running'?el('button',{onclick:()=>call('cancel',{id:d.id}).then(downloads)},'Cancel'):d.state=='done'&&d.extension?el('button',{onclick:()=>call('install',{id:d.id})},'Add extension…'):null,
+    d.state=='done'&&!d.extension?el('button',{onclick:()=>call('open_file',{id:d.id})},'Open'):null,
     d.state=='done'?el('button',{onclick:()=>call('reveal',{id:d.id})},'Show in Finder'):null)):[el('p',{className:'dim'},'Files you download appear here until you quit.')])}
   setTimeout(downloads,v.some(d=>d.state=='running')?500:2500);
 }
@@ -147,7 +184,7 @@ async function extensions(){
   clearTimeout(extensions.t);extensions.t=setTimeout(extensions,1500);
 }
 ({settings:()=>settings(),downloads,extensions,
-  history:()=>listing('history','forget',load=>confirmBtn('Clear history…','Click again to clear all',async b=>{await call('clear_history');b.disabled=false;b.textContent='Clear history…';load()})),
+  cookies,history:()=>listing('history','forget',clearing),
   bookmarks:()=>listing('bookmarks','unbookmark')})[page]();
 </script>
 </html>

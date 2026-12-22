@@ -11,8 +11,12 @@ Un navigateur léger pour Mac, avec des onglets verticaux, **écrit en Rust**. I
 ## Fonctionnalités
 
 - **Onglets verticaux** avec espaces de travail, Essentials, onglets épinglés et dossiers
-- **Votre disposition** : onglets à gauche, à droite ou en haut, barre latérale réduite aux icônes, et réglages pour la hauteur des onglets, l'espacement, les coins et la couleur
-- **Vue partagée** (jusqu'à 4 pages), aperçus **Glance** et **mode compact**
+- **Votre disposition** : onglets à gauche, à droite ou en haut, barre latérale réduite aux icônes, et réglages pour la hauteur des onglets, l'espacement et les coins. Clic droit sur un onglet pour le **mode compact** ou les icônes seules
+- **La couleur que vous voulez** pour chaque espace de travail, sur une roue des couleurs ou prélevée à l'écran, avec une seconde pour un dégradé
+- **Vue partagée** (jusqu'à 4 pages) : glissez un onglet sur la page pour partager, glissez une page par sa poignée en haut pour la déplacer ou la sortir
+- Aperçus **Glance** des liens
+- **Téléchargements** dans une petite liste d'où glisser les fichiers directement sur une page
+- **Historique et cookies effacés à votre façon** : une période, avant ou après une date, ou seulement les cookies des sites que vous fréquentez peu
 - **Extensions** Chrome et Firefox, ajoutées en un clic depuis le Chrome Web Store ([lesquelles fonctionnent](#extensions))
 - **Bloqueur de publicités et de traqueurs** intégré
 - **Mise en veille des onglets inutilisés** pour libérer la mémoire
@@ -97,7 +101,12 @@ Chaque mise à jour est signée, et Brume refuse un paquet dont la signature est
 | `⇧⌘D` / `⌘D` | Épingler l'onglet / ajouter la page aux favoris |
 | `⌥`-clic sur un lien | Aperçu Glance |
 | `⌘`-clic sur un lien | Ouvrir dans un onglet en arrière-plan |
+| `⌘J` | Page des téléchargements |
+| `⇧⌘⌫` | Effacer une période de l'historique |
+| Clic droit sur un onglet | Mode compact, icônes seules et plus |
 | Glisser un onglet sur la page | Vue partagée |
+| Glisser la poignée d'une page partagée sur les onglets | La sortir de la vue partagée |
+| Glisser un fichier de la liste des téléchargements | Le déposer sur une page ou dans le Finder |
 | Glisser un onglet tout en haut | Essentials |
 
 ## Extensions
@@ -131,6 +140,8 @@ Les extensions ajoutées ainsi ne se mettent pas à jour toutes seules.
 - Une fois par jour, Brume demande à GitHub quelle est la dernière version. Cela se désactive dans les réglages.
 - Vos recherches vont au moteur de recherche choisi. Les suggestions sont désactivées par défaut, car elles envoient ce que vous tapez.
 - Ajouter une extension depuis la boutique la télécharge chez Google.
+- **History > Clear History** efface la dernière heure, journée, semaine ou les quatre dernières semaines, tout, ou la période de votre choix.
+- **History > Clear Cookies…** liste les sites que vous fréquentez peu et efface leurs cookies et données. Les sites visités souvent, en favori, épinglés ou ouverts dans un onglet sont épargnés, comme ceux marqués **Always keep**.
 
 ## Compiler depuis les sources
 
