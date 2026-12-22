@@ -61,9 +61,22 @@ pub struct Settings {
     pub block_ads: bool,
     pub ad_exceptions: Vec<String>,
     pub sidebar_width: f64,
+    /// Tabs hide until the pointer reaches the edge they are on.
     pub compact: bool,
-    /// Hide the sidebar every time Brume starts.
-    pub compact_start: bool,
+    /// What compact mode hides when there is a toolbar: 0 the tabs, 1 the toolbar, 2 both.
+    pub compact_hide: u8,
+    /// Where tabs are: 0 left, 1 right, 2 on top.
+    pub tabs: u8,
+    /// A narrow sidebar that shows only icons.
+    pub icons_only: bool,
+    /// Space around the page, in points.
+    pub margin: f64,
+    /// Radius of the page's corners, in points.
+    pub corners: f64,
+    /// Height of a tab in the sidebar, in points.
+    pub row: f64,
+    /// Strength of the workspace's colour, as a share of the usual one.
+    pub tint: f64,
     /// Address, buttons and extensions in a bar above the page instead of in the sidebar.
     pub top_bar: bool,
     /// Off moves the extensions into the site options menu.
@@ -91,9 +104,18 @@ pub struct Settings {
     pub update_later: String,
 }
 
+impl Settings {
+    /// Whether the address has a bar of its own. Neither tabs on top nor a narrow sidebar have room for it.
+    pub fn bar(&self) -> bool {
+        self.top_bar || self.tabs == 2 || self.icons_only
+    }
+    pub fn narrow(&self) -> bool {
+        self.icons_only && self.tabs != 2
+    }
+}
 impl Default for Settings {
     fn default() -> Self {
-        Settings { engine: 0, sleep_minutes: 10, block_ads: true, ad_exceptions: vec![], sidebar_width: 240.0, compact: false, compact_start: false, top_bar: false, ext_icons: true, new_tab_button: true, close_left: false, recent_tabs: false, motion: false, look: 0, no_track: true, offer_passwords: true, suggest: false, zooms: Default::default(), filters_updated: 0, updates: true, update_later: String::new() }
+        Settings { engine: 0, sleep_minutes: 10, block_ads: true, ad_exceptions: vec![], sidebar_width: 240.0, compact: false, compact_hide: 0, tabs: 0, icons_only: false, margin: 8.0, corners: 10.0, row: 36.0, tint: 1.0, top_bar: false, ext_icons: true, new_tab_button: true, close_left: false, recent_tabs: false, motion: false, look: 0, no_track: true, offer_passwords: true, suggest: false, zooms: Default::default(), filters_updated: 0, updates: true, update_later: String::new() }
     }
 }
 

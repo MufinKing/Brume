@@ -110,9 +110,6 @@ pub fn start() {
     app.loading.set(1 + app.ext.recs().iter().filter(|r| r.enabled).count());
     MOTION.set(app.settings.borrow().motion);
     app.apply_look();
-    if app.settings.borrow().compact_start {
-        app.settings.borrow_mut().compact = true;
-    }
     app.load_rules(false);
     app.ext.load_all();
     let saved: Vec<Saved> = store::load("session.json").unwrap_or_default();
@@ -230,7 +227,11 @@ impl App {
     pub fn settings_changed(&self) {
         self.save_settings();
         self.apply_look();
+        let compact = self.settings.borrow().compact;
         for w in self.wins() {
+            w.compact.set(compact);
+            w.reveal.set(false);
+            w.repaint();
             w.layout(false);
             w.refresh(false);
         }

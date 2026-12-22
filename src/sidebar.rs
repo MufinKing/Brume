@@ -4,7 +4,7 @@ use crate::app::app;
 use crate::model::{Folder, Id, Section, Session, Tab};
 use crate::util::*;
 use crate::views::{Btn, Pan, Row, RowData, RowEvents};
-use crate::win::Win;
+use crate::win::{Lights, Win};
 use objc2::DefinedClass;
 use objc2::rc::Retained;
 use objc2_app_kit::*;
@@ -15,8 +15,20 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 const PAD: f64 = 8.0;
-const ROW: f64 = 36.0;
-const STEP: f64 = 38.0;
+/// Height of a tab, a pinned tab's width and an open folder's name when tabs are on top.
+const CHIP: f64 = 30.0;
+const PIN: f64 = 36.0;
+
+/// Height of a tab in the sidebar.
+fn row() -> f64 {
+    app().settings.borrow().row
+}
+fn on_top() -> bool {
+    app().settings.borrow().tabs == 2
+}
+fn narrow() -> bool {
+    app().settings.borrow().narrow()
+}
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 enum Key {
@@ -39,6 +51,7 @@ pub struct Sidebar {
     /// The bar above the page, which holds the address and buttons when that setting is on.
     pub top: Retained<Pan>,
     back_drop: Retained<NSVisualEffectView>,
+    top_drop: Retained<NSVisualEffectView>,
     back: Retained<Btn>,
     fwd: Retained<Btn>,
     reload: Retained<Btn>,
@@ -58,7 +71,8 @@ pub struct Sidebar {
     add: Retained<Btn>,
     grip: Retained<Pan>,
     mark: Retained<Pan>,
-    floating: Cell<bool>,
+    /// The tab last scrolled to, when tabs are on top.
+    at: Cell<Option<Id>>,
     swipe: Cell<f64>,
     swiping: Cell<bool>,
 }
@@ -173,6 +187,7 @@ impl Sidebar {
         bottom.addSubview(&add);
         let grip = Pan::new(rect(0.0, 0.0, 6.0, 10.0));
         let _ = grip.ivars().on_drag.set(Box::new(move |dx, _| with(win, |w| {
+            let dx = if app().settings.borrow().tabs == 1 { -dx } else { dx };
             let new = (w.side_width() + dx).clamp(180.0, 420.0);
             app().settings.borrow_mut().sidebar_width = new;
             w.layout(false);
@@ -190,9 +205,12 @@ impl Sidebar {
         pan.addSubview(&mark);
         let _ = pan.ivars().on_layout.set(Box::new(move || with(win, |w| w.side.arrange(w, false))));
         let top = Pan::new(rect(0.0, 0.0, 0.0, 0.0));
+        let top_drop = panel(12.0);
+        top_drop.setHidden(true);
+        top.addSubview(&top_drop);
         let _ = top.ivars().on_layout.set(Box::new(move || with(win, |w| w.side.arrange_top(w))));
         Sidebar {
-            win, pan, top, back_drop, back, fwd, reload, toggle, pill, site, pass, exts,
+            win, pan, top, back_drop, top_drop, back, fwd, reload, toggle, pill, site, pass, exts,
             ext_btns: RefCell::default(),
             ess, clip,
             pages: RefCell::default(),
@@ -200,21 +218,23 @@ impl Sidebar {
             bottom, dl,
             dots: RefCell::default(),
             add, grip, mark,
-            floating: Cell::new(false),
+            at: Cell::new(None),
             swipe: Cell::new(0.0),
             swiping: Cell::new(false),
         }
     }
 
-    pub fn set_floating(&self, f: bool) {
-        self.floating.set(f);
-        self.back_drop.setHidden(!f);
-        self.back_drop.setFrame(self.pan.bounds());
-        let l = layer(&self.pan);
-        l.setShadowOpacity(if f { 0.3 } else { 0.0 });
-        l.setShadowRadius(14.0);
-        l.setShadowOffset(CGSize::new(0.0, 3.0));
-        shadow_path(&self.pan, self.pan.bounds().size, layer(&self.back_drop).cornerRadius(), false);
+    /// Gives the parts that float over the page a background and a shadow.
+    pub fn set_floating(&self, tabs: bool, bar: bool) {
+        for (v, back, f) in [(&self.pan, &self.back_drop, tabs), (&self.top, &self.top_drop, bar)] {
+            back.setHidden(!f);
+            back.setFrame(v.bounds());
+            let l = layer(v);
+            l.setShadowOpacity(if f { 0.3 } else { 0.0 });
+            l.setShadowRadius(14.0);
+            l.setShadowOffset(CGSize::new(0.0, 3.0));
+            shadow_path(v, v.bounds().size, layer(back).cornerRadius(), false);
+        }
     }
 
     pub fn repaint(&self) {
@@ -310,6 +330,8 @@ impl Sidebar {
             pages.entry(id).or_insert_with(|| {
                 let scroll = NSScrollView::new(mtm());
                 scroll.setDrawsBackground(false);
+                // macOS would push tabs on top down, below a title bar that isn't there.
+                scroll.setAutomaticallyAdjustsContentInsets(false);
                 scroll.setHasVerticalScroller(true);
                 scroll.setAutohidesScrollers(true);
                 scroll.setScrollerStyle(NSScrollerStyle::Overlay);
@@ -366,14 +388,15 @@ impl Sidebar {
         let s = w.s.borrow().clone();
         let active = s.active();
         let left = app().settings.borrow().close_left;
+        let (strip, thin) = (on_top(), narrow());
         let mut want: Vec<(Key, RowData, Retained<Pan>)> = vec![];
         {
             let pages = self.pages.borrow();
             for x in &s.workspaces {
-                want.push((Key::Title(x.id), RowData { text: x.name.clone(), symbol: ws_symbol(&x.icon), header: true, ..Default::default() }, pages[&x.id].doc.clone()));
+                want.push((Key::Title(x.id), RowData { text: x.name.clone(), symbol: ws_symbol(&x.icon), header: true, mini: thin, ..Default::default() }, pages[&x.id].doc.clone()));
             }
             for f in &s.folders {
-                want.push((Key::Folder(f.id), RowData { text: f.name.clone(), symbol: if f.open { "folder" } else { "folder.fill" }, note: if f.open { ", folder, open" } else { ", folder, closed" }, ..Default::default() }, pages[&f.ws].doc.clone()));
+                want.push((Key::Folder(f.id), RowData { text: f.name.clone(), symbol: if f.open { "folder" } else { "folder.fill" }, note: if f.open { ", folder, open" } else { ", folder, closed" }, mini: thin, ..Default::default() }, pages[&f.ws].doc.clone()));
             }
             for t in &s.tabs {
                 let l = w.live(t.id);
@@ -396,10 +419,11 @@ impl Sidebar {
                     loading: (t.section == Section::Essential || t.ws == s.ws) && l.as_ref().is_some_and(|l| unsafe { l.web.isLoading() }),
                     audio: l.as_ref().is_some_and(|l| l.audio.get()),
                     tile: t.section == Section::Essential,
+                    mini: thin || strip && t.section == Section::Pinned,
                     header: false,
                     closable: t.section == Section::Normal || l.is_some(),
                     left,
-                    indent: if t.folder.is_some() { 14.0 } else { 0.0 },
+                    indent: if t.folder.is_some() && !strip { 14.0 } else { 0.0 },
                     color: s.cur_ws().color,
                     note: "",
                 };
@@ -451,10 +475,16 @@ impl Sidebar {
         }
         let s = w.s.borrow().clone();
         self.back_drop.setFrame(self.pan.bounds());
-        let top = app().settings.borrow().top_bar;
+        let top = app().settings.borrow().bar();
         self.host(if top { &self.top } else { &self.pan });
+        let thin = narrow();
+        self.grip.setHidden(thin || on_top());
+        if on_top() {
+            self.arrange_top(w);
+            return self.arrange_strip(w, &s, anim);
+        }
         // The window buttons need the first row, unless the bar above the page has them.
-        let mut y = if top && w.compact.get() { 8.0 } else { 42.0 };
+        let mut y = if w.lights() == Lights::Bar { 8.0 } else { 42.0 };
         if top {
             self.arrange_top(w);
         } else {
@@ -484,7 +514,7 @@ impl Sidebar {
         }
         // Essentials grid.
         let ess = s.list(s.ws, Section::Essential);
-        let cols = ess.len().clamp(1, if b.width < 230.0 { 3 } else { 4 });
+        let cols = ess.len().clamp(1, if thin { 1 } else if b.width < 230.0 { 3 } else { 4 });
         let tw = (b.width - 2.0 * PAD - 6.0 * (cols as f64 - 1.0)) / cols as f64;
         for (i, t) in ess.iter().enumerate() {
             self.put(Key::Tab(t.id), rect((i % cols) as f64 * (tw + 6.0), (i / cols) as f64 * 50.0, tw, 44.0), anim);
@@ -493,23 +523,73 @@ impl Sidebar {
         self.ess.setFrame(rect(PAD, y, b.width - 2.0 * PAD, gh));
         y += gh;
 
-        let bh = 40.0;
+        let d = self.dots.borrow();
+        // Icons only: downloads, workspaces and "New" go above each other.
+        // ponytail: with very many workspaces their icons shrink to half the sidebar's height.
+        let each = ((b.height / 2.0 - 72.0) / d.len().max(1) as f64).min(32.0);
+        let bh = if thin { d.len() as f64 * each + 72.0 } else { 40.0 };
         self.clip.setFrame(rect(0.0, y, b.width, b.height - y - bh));
         self.arrange_pages(&s, anim);
 
         self.bottom.setFrame(rect(0.0, b.height - bh, b.width, bh));
+        if thin {
+            let x = (b.width - 30.0) / 2.0;
+            for (i, (_, _, v)) in d.iter().enumerate() {
+                v.setFrame(rect(x, 4.0 + i as f64 * each, 30.0, each - 2.0));
+            }
+            self.dl.setFrame(rect(x, bh - 68.0, 30.0, 30.0));
+            self.add.setFrame(rect(x, bh - 36.0, 30.0, 30.0));
+            return;
+        }
         self.dl.setFrame(rect(PAD, 5.0, 30.0, 30.0));
         self.add.setFrame(rect(b.width - PAD - 30.0, 5.0, 30.0, 30.0));
-        let d = self.dots.borrow();
         let room = b.width - 2.0 * PAD - 72.0;
         let dw = (room / d.len().max(1) as f64).min(32.0);
         let x0 = (b.width - dw * d.len() as f64) / 2.0;
         for (i, (_, _, v)) in d.iter().enumerate() {
             v.setFrame(rect(x0 + i as f64 * dw, 5.0, dw - 2.0, 30.0));
         }
-        self.grip.setFrame(rect(b.width - 5.0, 0.0, 5.0, b.height));
+        let right = app().settings.borrow().tabs == 1;
+        self.grip.setFrame(rect(if right { 0.0 } else { b.width - 5.0 }, 0.0, 5.0, b.height));
         if let Some(w) = self.grip.window() {
             w.invalidateCursorRectsForView(&self.grip);
+        }
+    }
+
+    /// Tabs on top, in one line: essentials, the workspace's tabs, then workspaces and downloads.
+    fn arrange_strip(&self, w: &Rc<Win>, s: &Session, anim: bool) {
+        let b = self.pan.bounds().size;
+        // Still shaped like a sidebar: the window's layout comes next.
+        if b.height > 100.0 {
+            return;
+        }
+        let full = w.ns.styleMask().contains(NSWindowStyleMask::FullScreen);
+        let mut x = if w.lights() == Lights::Tabs && !full { 80.0 } else { PAD };
+        let y = (b.height - CHIP) / 2.0;
+        let ess = s.list(s.ws, Section::Essential);
+        for (i, t) in ess.iter().enumerate() {
+            self.put(Key::Tab(t.id), rect(i as f64 * (PIN + 4.0), 0.0, PIN, CHIP), anim);
+        }
+        let ew = ess.len() as f64 * (PIN + 4.0);
+        self.ess.setFrame(rect(x, y, ew, CHIP));
+        x += ew;
+        let d = self.dots.borrow();
+        // One workspace has nothing to switch to.
+        let shown = if d.len() > 1 { d.len() } else { 0 } as f64;
+        let each = ((b.width / 4.0) / shown.max(1.0)).min(32.0);
+        let bw = shown * each + 64.0 + PAD;
+        self.bottom.setFrame(rect(b.width - bw, 0.0, bw, b.height));
+        for (i, (_, _, v)) in d.iter().enumerate() {
+            v.setFrame(if shown > 0.0 { rect(i as f64 * each, y, each - 2.0, CHIP) } else { rect(0.0, 0.0, 0.0, 0.0) });
+        }
+        self.dl.setFrame(rect(shown * each, y, 30.0, CHIP));
+        self.add.setFrame(rect(shown * each + 32.0, y, 30.0, CHIP));
+        self.clip.setFrame(rect(x, 0.0, (b.width - bw - x - 4.0).max(0.0), b.height));
+        self.arrange_pages(s, anim);
+        // A tab chosen from the keyboard may be out of sight.
+        let a = s.active();
+        if self.at.replace(a) != a && let Some(r) = a.and_then(|a| self.rows.borrow().get(&Key::Tab(a)).cloned()) {
+            r.scrollRectToVisible(r.bounds());
         }
     }
 
@@ -528,12 +608,14 @@ impl Sidebar {
     /// One line: buttons, address, then extensions.
     pub fn arrange_top(&self, w: &Rc<Win>) {
         let b = self.top.bounds().size;
-        if !app().settings.borrow().top_bar || b.width < 50.0 {
+        self.top_drop.setFrame(self.top.bounds());
+        if !app().settings.borrow().bar() || b.width < 50.0 {
             return;
         }
-        // The window buttons sit here while the sidebar is hidden.
         let full = w.ns.styleMask().contains(NSWindowStyleMask::FullScreen);
-        let mut x = if w.compact.get() && !full { 76.0 } else { 0.0 };
+        let pad = if self.top_drop.isHidden() { 0.0 } else { 6.0 };
+        let mut x = if w.lights() == Lights::Bar && !full { 76.0 } else { pad };
+        let b = CGSize::new(b.width - pad, b.height);
         let y = (b.height - 28.0) / 2.0;
         self.toggle.setHidden(false);
         for v in [&self.toggle, &self.back, &self.fwd, &self.reload] {
@@ -561,9 +643,17 @@ impl Sidebar {
             let Some(p) = pages.get(&x.id) else { continue };
             p.scroll.setHidden(!anim && self.swipe.get() == 0.0 && x.id != s.ws);
             set_frame(&p.scroll, rect((i as f64 - cur) * c.width + self.swipe.get(), 0.0, c.width, c.height), anim);
-            let h = self.arrange_page(s, x.id, p, c.width, anim).max(c.height);
-            if p.doc.frame().size != CGSize::new(c.width, h) {
-                p.doc.setFrameSize(CGSize::new(c.width, h));
+            let strip = on_top();
+            p.scroll.setHasVerticalScroller(!strip);
+            // The strip has no room for a bar; scrolling still works.
+            p.scroll.setHorizontalScrollElasticity(if strip { NSScrollElasticity::Automatic } else { NSScrollElasticity::None });
+            let size = if strip {
+                CGSize::new(self.arrange_line(s, x.id, p, c, anim).max(c.width), c.height)
+            } else {
+                CGSize::new(c.width, self.arrange_page(s, x.id, p, c.width, anim).max(c.height))
+            };
+            if p.doc.frame().size != size {
+                p.doc.setFrameSize(size);
             }
         }
     }
@@ -579,7 +669,12 @@ impl Sidebar {
 
     fn arrange_page(&self, s: &Session, ws: Id, p: &Page, w: f64, anim: bool) -> f64 {
         let full = w - 2.0 * PAD;
+        let (height, thin) = (row(), narrow());
+        let step = height + 2.0;
         let mut y = 4.0;
+        if let Some(r) = self.rows.borrow().get(&Key::Title(ws)) {
+            r.setHidden(false);
+        }
         self.put(Key::Title(ws), rect(PAD, y, full, 28.0), anim);
         y += 32.0;
         let mut done: HashSet<Id> = HashSet::new();
@@ -588,18 +683,18 @@ impl Sidebar {
             if !done.insert(t.id) {
                 return;
             }
-            let mates: Vec<Id> = s.split_of(t.id).map(|x| x.tabs.iter().filter(|m| s.tab(**m).is_some_and(|m| m.section == t.section && m.ws == t.ws && m.folder == t.folder)).copied().collect()).unwrap_or(vec![t.id]);
+            let mates: Vec<Id> = s.split_of(t.id).filter(|_| !thin).map(|x| x.tabs.iter().filter(|m| s.tab(**m).is_some_and(|m| m.section == t.section && m.ws == t.ws && m.folder == t.folder)).copied().collect()).unwrap_or(vec![t.id]);
             let n = mates.len() as f64;
             let cw = (full - 4.0 * (n - 1.0)) / n;
             for (i, m) in mates.iter().enumerate() {
                 done.insert(*m);
-                self.put(Key::Tab(*m), rect(PAD + i as f64 * (cw + 4.0), *y, cw, ROW), anim);
+                self.put(Key::Tab(*m), rect(PAD + i as f64 * (cw + 4.0), *y, cw, height), anim);
             }
-            *y += STEP;
+            *y += step;
         };
         for f in s.folders.iter().filter(|f| f.ws == ws) {
-            self.put(Key::Folder(f.id), rect(PAD, y, full, ROW), anim);
-            y += STEP;
+            self.put(Key::Folder(f.id), rect(PAD, y, full, height), anim);
+            y += step;
             for t in s.tabs.iter().filter(|t| t.folder == Some(f.id)) {
                 let row = self.rows.borrow().get(&Key::Tab(t.id)).cloned();
                 // A closed folder still shows the tab in use.
@@ -620,7 +715,8 @@ impl Sidebar {
         }
         y += 4.0;
         let normal = s.list(ws, Section::Normal);
-        let clear = !normal.is_empty();
+        let clear = !normal.is_empty() && !thin;
+        p.line.setHidden(false);
         set_frame(&p.line, rect(PAD + 6.0, y + 7.0, full - 12.0 - if clear { 50.0 } else { 0.0 }, 1.0), anim);
         p.clear.setHidden(!clear);
         set_frame(&p.clear, rect(w - PAD - 50.0, y - 4.0, 50.0, 22.0), anim);
@@ -628,9 +724,10 @@ impl Sidebar {
         // Kept in place when hidden: its position marks where pinned tabs end.
         let new = app().settings.borrow().new_tab_button;
         p.new.setHidden(!new);
-        set_frame(&p.new, rect(PAD, y, full, if new { ROW } else { 0.0 }), anim);
+        p.new.set_text(if thin { "" } else { "New Tab" });
+        set_frame(&p.new, rect(PAD, y, full, if new { height } else { 0.0 }), anim);
         if new {
-            y += STEP;
+            y += step;
         }
         for t in normal {
             if let Some(r) = self.rows.borrow().get(&Key::Tab(t.id)) {
@@ -641,13 +738,63 @@ impl Sidebar {
         y + 12.0
     }
 
+    /// The tabs of a workspace side by side: folders, pinned tabs as icons, a line, then the others.
+    fn arrange_line(&self, s: &Session, ws: Id, p: &Page, c: CGSize, anim: bool) -> f64 {
+        let y = (c.height - CHIP) / 2.0;
+        let show = |k: Key, on: bool| if let Some(r) = self.rows.borrow().get(&k) { r.setHidden(!on) };
+        show(Key::Title(ws), false);
+        p.clear.setHidden(true);
+        let mut x = 2.0;
+        for f in s.folders.iter().filter(|f| f.ws == ws) {
+            self.put(Key::Folder(f.id), rect(x, y, 110.0, CHIP), anim);
+            x += 114.0;
+            for t in s.tabs.iter().filter(|t| t.folder == Some(f.id)) {
+                let on = f.open || s.active() == Some(t.id);
+                show(Key::Tab(t.id), on);
+                if on {
+                    self.put(Key::Tab(t.id), rect(x, y, PIN, CHIP), anim);
+                    x += PIN + 4.0;
+                }
+            }
+        }
+        for t in s.list(ws, Section::Pinned).into_iter().filter(|t| t.folder.is_none()) {
+            show(Key::Tab(t.id), true);
+            self.put(Key::Tab(t.id), rect(x, y, PIN, CHIP), anim);
+            x += PIN + 4.0;
+        }
+        // Its position marks where pinned tabs end, also when there are none.
+        p.line.setHidden(x < 10.0);
+        set_frame(&p.line, rect(x + 2.0, y + 6.0, 1.0, CHIP - 12.0), anim);
+        x += if x < 10.0 { 0.0 } else { 9.0 };
+        let normal = s.list(ws, Section::Normal);
+        let new = app().settings.borrow().new_tab_button;
+        let room = c.width - x - if new { CHIP + 6.0 } else { 2.0 };
+        let tw = (room / normal.len().max(1) as f64 - 4.0).clamp(72.0, 220.0);
+        for t in normal {
+            show(Key::Tab(t.id), true);
+            self.put(Key::Tab(t.id), rect(x, y, tw, CHIP), anim);
+            x += tw + 4.0;
+        }
+        p.new.setHidden(!new);
+        p.new.set_text("");
+        set_frame(&p.new, rect(x, y, if new { CHIP } else { 0.0 }, CHIP), anim);
+        x + if new { CHIP + 4.0 } else { 0.0 }
+    }
+
+
     // --- drag and drop ---
 
     fn target(&self, w: &Rc<Win>, id: Id, p: CGPoint) -> Option<(Drop, objc2_core_foundation::CGRect)> {
         let s = w.s.borrow().clone();
         let q = self.pan.convertPoint_fromView(p, None);
         let size = self.pan.bounds().size;
-        if q.x > size.width + 10.0 {
+        let side = app().settings.borrow().tabs;
+        let (page, away) = match side {
+            1 => (q.x < -10.0, q.x > size.width + 10.0),
+            2 => (q.y > size.height + 10.0, q.y < -10.0),
+            _ => (q.x > size.width + 10.0, q.x < -10.0),
+        };
+        if page {
             let base = s.active().filter(|a| *a != id)?;
             let a = w.area.convertPoint_fromView(p, None);
             let b = w.area.bounds().size;
@@ -658,8 +805,11 @@ impl Sidebar {
             let r = if stacked { rect(0.0, if before { 0.0 } else { hh }, b.width, hh) } else { rect(if before { 0.0 } else { hw }, 0.0, hw, b.height) };
             return Some((Drop::Split { base, stacked, before }, self.pan.convertRect_fromView(r, Some(&w.area))));
         }
-        if q.x < -10.0 {
+        if away {
             return None;
+        }
+        if side == 2 {
+            return self.target_line(&s, id, p);
         }
         let ef = self.ess.frame();
         // The strip above the tab list always accepts essentials, even when there are none yet.
@@ -704,8 +854,52 @@ impl Sidebar {
             last = Some(r.origin.y + r.size.height + 1.0);
         }
         let section = if d.y < split_y { Section::Pinned } else { Section::Normal };
-        let y = last.unwrap_or(if section == Section::Pinned { page.line.frame().origin.y - 8.0 } else { split_y + STEP });
+        let y = last.unwrap_or(if section == Section::Pinned { page.line.frame().origin.y - 8.0 } else { split_y + row() + 2.0 });
         Some((Drop::Place { section, folder: None, before: None }, at(y, 0.0)))
+    }
+
+    /// Where a tab lands among tabs on top.
+    fn target_line(&self, s: &Session, id: Id, p: CGPoint) -> Option<(Drop, objc2_core_foundation::CGRect)> {
+        let pages = self.pages.borrow();
+        let page = pages.get(&s.ws)?;
+        let rows = self.rows.borrow();
+        let q = self.pan.convertPoint_fromView(p, None);
+        let ef = self.ess.frame();
+        let mark = |x: f64, from: &NSView| rect(self.pan.convertPoint_fromView(CGPoint::new(x, 0.0), Some(from)).x - 2.0, ef.origin.y, 3.0, CHIP);
+        let place = |section, folder, before| Drop::Place { section, folder, before };
+        // Up to a little past the last essential, so there is a place to drop the first one.
+        if q.x < ef.origin.x + ef.size.width + 10.0 {
+            for t in s.list(s.ws, Section::Essential).iter().filter(|t| t.id != id) {
+                let Some(r) = rows.get(&Key::Tab(t.id)).map(|r| r.frame()) else { continue };
+                if q.x - ef.origin.x < r.origin.x + r.size.width / 2.0 {
+                    return Some((place(Section::Essential, None, Some(t.id)), mark(r.origin.x, &self.ess)));
+                }
+            }
+            return Some((place(Section::Essential, None, None), mark(ef.size.width, &self.ess)));
+        }
+        let d = page.doc.convertPoint_fromView(p, None);
+        for f in s.folders.iter().filter(|f| f.ws == s.ws) {
+            let r = rows.get(&Key::Folder(f.id))?.frame();
+            if d.x >= r.origin.x && d.x < r.origin.x + r.size.width {
+                return Some((place(Section::Pinned, Some(f.id), None), mark(r.origin.x + r.size.width + 2.0, &page.doc)));
+            }
+        }
+        // Stay on the pointer's side of the pinned/unpinned line.
+        let split = page.line.frame().origin.x + 4.0;
+        let mut last = None;
+        for t in s.visual_order(s.ws).into_iter().filter(|t| *t != id) {
+            let Some(t) = s.tab(t).filter(|t| t.section != Section::Essential) else { continue };
+            let Some(r) = rows.get(&Key::Tab(t.id)).filter(|r| !r.isHidden()).map(|r| r.frame()) else { continue };
+            if (t.section == Section::Pinned) != (d.x < split) {
+                continue;
+            }
+            if d.x < r.origin.x + r.size.width / 2.0 {
+                return Some((place(t.section, t.folder, Some(t.id)), mark(r.origin.x - 2.0, &page.doc)));
+            }
+            last = Some(r.origin.x + r.size.width + 2.0);
+        }
+        let section = if d.x < split { Section::Pinned } else { Section::Normal };
+        Some((place(section, None, None), mark(last.unwrap_or(split), &page.doc)))
     }
 
     fn show_drop(&self, w: &Rc<Win>, id: Id, p: CGPoint) {
@@ -753,6 +947,10 @@ impl Sidebar {
     pub fn scrolled(&self, w: &Rc<Win>, e: &NSEvent) -> bool {
         let p = self.pan.convertPoint_fromView(e.locationInWindow(), None);
         let b = self.pan.bounds().size;
+        // On top, a sideways scroll moves through the tabs.
+        if on_top() {
+            return false;
+        }
         let inside = p.x >= 0.0 && p.y >= 0.0 && p.x < b.width && p.y < b.height;
         let phase = e.phase();
         let (dx, dy) = (e.scrollingDeltaX(), e.scrollingDeltaY());

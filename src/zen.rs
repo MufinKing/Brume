@@ -167,12 +167,18 @@ fn apply(prefs: &str, mods: &str, look: &str, to: &mut Settings) -> usize {
         }
     };
     flag("zen.view.use-single-toolbar", &mut |b| to.top_bar = !b);
-    flag("zen.view.compact.enable-at-startup", &mut |b| to.compact_start = b);
+    flag("zen.view.compact.enable-at-startup", &mut |b| to.compact = b);
+    flag("zen.tabs.vertical.right-side", &mut |b| to.tabs = b as u8);
+    flag("zen.view.sidebar-expanded", &mut |b| to.icons_only = !b);
     flag("zen.tabs.show-newtab-vertical", &mut |b| to.new_tab_button = b);
     flag("browser.ctrlTab.sortByRecentlyUsed", &mut |b| to.recent_tabs = b);
     flag("privacy.donottrackheader.enabled", &mut |b| to.no_track = b);
     if let Some(v) = p.get("layout.css.prefers-color-scheme.content-override").and_then(|v| v.as_u64()) {
         to.look = match v { 0 => 2, 1 => 1, _ => 0 };
+        n += 1;
+    }
+    if let Some(v) = p.get("zen.theme.content-element-separation").and_then(|v| v.as_f64()) {
+        to.margin = v.clamp(0.0, 24.0);
         n += 1;
     }
     let mods: Value = serde_json::from_str(mods).unwrap_or_default();
@@ -254,7 +260,7 @@ mod tests {
             &mut s,
         );
         assert_eq!((n, s.top_bar, s.new_tab_button, s.look, s.close_left, s.sidebar_width), (5, true, false, 2, true, 230.0));
-        assert!(!s.recent_tabs && !s.compact_start);
+        assert!(!s.recent_tabs && !s.compact && !s.icons_only);
         assert_eq!(apply("", "", "", &mut s), 0);
     }
 }

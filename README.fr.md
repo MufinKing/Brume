@@ -11,6 +11,7 @@ Un navigateur léger pour Mac, avec des onglets verticaux, **écrit en Rust**. I
 ## Fonctionnalités
 
 - **Onglets verticaux** avec espaces de travail, Essentials, onglets épinglés et dossiers
+- **Votre disposition** : onglets à gauche, à droite ou en haut, barre latérale réduite aux icônes, et réglages pour la hauteur des onglets, l'espacement, les coins et la couleur
 - **Vue partagée** (jusqu'à 4 pages), aperçus **Glance** et **mode compact**
 - **Extensions** Chrome et Firefox, ajoutées en un clic depuis le Chrome Web Store ([lesquelles fonctionnent](#extensions))
 - **Bloqueur de publicités et de traqueurs** intégré
@@ -118,6 +119,7 @@ Les extensions ajoutées ainsi ne se mettent pas à jour toutes seules.
 
 ## Limites
 
+- Pas de clés d'accès (passkeys). Apple ne les autorise que dans les navigateurs qu'il a approuvés, ce qui demande un compte développeur payant. Brume l'indique aux sites, qui peuvent proposer une autre méthode de connexion.
 - Pas de notifications web.
 - Pas de traduction automatique, de panneau latéral de favoris ni de synchronisation entre appareils.
 - Certaines extensions Firefox et Chrome ne fonctionnent pas (voir plus haut).

@@ -11,6 +11,7 @@ A light Mac browser with vertical tabs, **written in Rust**. It has no engine of
 ## Features
 
 - **Vertical tabs** with workspaces, Essentials, pinned tabs and folders
+- **Your layout**: tabs on the left, on the right or on top, a sidebar with only icons, and settings for tab height, spacing, corners and color
 - **Split view** (up to 4 pages), **Glance** previews and **compact mode**
 - **Extensions** made for Chrome and Firefox, added from the Chrome Web Store with one click ([which ones work](#extensions))
 - **Ad and tracker blocker** built in
@@ -116,6 +117,7 @@ Extensions added this way do not update themselves.
 
 ## Limitations
 
+- No passkeys. Apple only allows them in browsers it has approved, which needs a paid developer account. Brume tells websites so, and they can offer another way to sign in.
 - No web notifications.
 - No automatic translation, bookmarks side panel or sync between devices.
 - Some Firefox and Chrome extensions do not work (see above).

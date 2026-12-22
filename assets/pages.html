@@ -65,19 +65,27 @@ async function settings(s){
   const zenNote=el('p',{},s.zenDone||(s.zen?'Copies workspaces, tabs, bookmarks, history and matching settings, then asks before adding your extensions. Not logins. Zen can stay open.':'No Zen profile was found on this Mac.'));
   const updNote=el('p',{},'WebKit, which draws the pages, is updated by macOS.');
   const upd=el('button',{onclick:async()=>{upd.disabled=true;updNote.textContent='Checking…';updNote.textContent=(await call('check_update')).text;upd.disabled=false}},'Check now');
-  body.replaceChildren(
+  body.replaceChildren(...[
     el('h2',{},'Search'),
     set('Search engine','Used by the address bar.',pick(s.engines.map((e,i)=>[i,e]),c.engine,'Search engine',v=>put('engine',v))),
     set('Search suggestions',s.suggests[c.engine]?'Sends what you type to '+s.engines[c.engine]+'. Never in private windows.':s.engines[c.engine]+' is not supported. Try Google or DuckDuckGo.',toggle(c.suggest,'Search suggestions',v=>put('suggest',v))),
     set('Default browser','macOS asks you to confirm.',el('button',{onclick:()=>call('make_default')},'Make default')),
+    el('h2',{},'Layout'),
+    set('Tabs','',pick([[0,'On the left'],[1,'On the right'],[2,'On top']],c.tabs,'Position of the tabs',v=>put('tabs',v))),
+    c.tabs==2?null:set('Icons only','Narrows the sidebar. Point at an icon to see its title.',toggle(c.icons_only,'Icons only',v=>put('icons_only',v))),
+    c.tabs==2||c.icons_only?null:set('Toolbar above the page','Moves the address, buttons and extensions out of the sidebar.',toggle(c.top_bar,'Toolbar above the page',v=>put('top_bar',v))),
+    c.tabs==2?null:set('Tab height','',pick([[30,'Small'],[36,'Normal'],[42,'Large']],c.row,'Tab height',v=>put('row',v))),
+    set('Compact mode','Hides the tabs until you point at the edge they are on. ⌘S turns it on or off.',toggle(c.compact,'Compact mode',v=>put('compact',v))),
+    c.compact&&(c.top_bar||c.tabs==2||c.icons_only)?set('Compact mode hides','The toolbar comes back when you point at the top edge.',pick([[0,'The tabs'],[1,'The toolbar'],[2,'Both']],c.compact_hide,'Compact mode hides',v=>put('compact_hide',v))):null,
     el('h2',{},'Appearance'),
     set('Theme','Websites that have a dark version follow it.',pick([[0,'Same as macOS'],[1,'Light'],[2,'Dark']],c.look,'Theme',v=>put('look',v))),
-    set('Toolbar above the page','Moves the address, buttons and extensions out of the sidebar.',toggle(c.top_bar,'Toolbar above the page',v=>put('top_bar',v))),
     set('Show extension icons',iconsNote,toggle(c.ext_icons,'Show extension icons',v=>put('ext_icons',v))),
-    set('Start in compact mode','The sidebar stays hidden until you reach the left edge.',toggle(c.compact_start,'Start in compact mode',v=>put('compact_start',v))),
+    set('Color strength','How much of the workspace’s color the window shows. Right-click a workspace to pick its color.',pick([[0,'None'],[.5,'Light'],[1,'Normal'],[1.8,'Strong']],c.tint,'Color strength',v=>put('tint',v))),
+    set('Space around the page','',pick([[0,'None'],[4,'Small'],[8,'Normal'],[14,'Large']],c.margin,'Space around the page',v=>put('margin',v))),
+    set('Page corners','',pick([[0,'Square'],[6,'Slightly round'],[10,'Round'],[16,'Very round']],c.corners,'Page corners',v=>put('corners',v))),
     set('Smooth animations','Also when macOS is set to reduce motion.',toggle(c.motion,'Smooth animations',v=>put('motion',v))),
     el('h2',{},'Tabs'),
-    set('New Tab button in the sidebar','⌘T always works.',toggle(c.new_tab_button,'New Tab button in the sidebar',v=>put('new_tab_button',v))),
+    set('New Tab button','⌘T always works.',toggle(c.new_tab_button,'New Tab button',v=>put('new_tab_button',v))),
     set('Close button on the left','',toggle(c.close_left,'Close button on the left',v=>put('close_left',v))),
     set('Ctrl-Tab by last use','Hold Ctrl and press Tab to pick from your latest tabs.',toggle(c.recent_tabs,'Ctrl-Tab by last use',v=>put('recent_tabs',v))),
     el('h2',{},'Memory'),
@@ -93,7 +101,7 @@ async function settings(s){
     el('div',{className:'set'},el('div',{},'Import from Zen',zenNote),zen),
     el('h2',{},'Updates'),
     el('div',{className:'set'},el('div',{},'Brume '+s.version,updNote),upd),
-    set('Check for updates every day','Asks GitHub for the latest version. Brume always asks before installing one.',toggle(c.updates,'Check for updates every day',v=>put('updates',v))));
+    set('Check for updates every day','Asks GitHub for the latest version. Brume always asks before installing one.',toggle(c.updates,'Check for updates every day',v=>put('updates',v)))].filter(Boolean));
 }
 function listing(cmd,del,extra){
   const box=el('div'),q=el('input',{type:'search',placeholder:'Search '+names[page].toLowerCase(),'aria-label':'Search',oninput:()=>{clearTimeout(q.t);q.t=setTimeout(load,120)}});

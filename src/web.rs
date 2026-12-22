@@ -76,6 +76,10 @@ addEventListener('focus',e=>{if(e.target===window&&ok(deep()))show(deep())});
 addEventListener('input',()=>on&&!ok(on)?hide():0,true);
 let due=0;const move=()=>{if(on&&!due)due=requestAnimationFrame(()=>{due=0;on&&show(on)})};
 addEventListener('scroll',move,true);addEventListener('resize',move)}";
+/// macOS only lets apps with an entitlement from Apple use passkeys, and refuses Brume without a word.
+/// WebKit says they work all the same, which leaves sign-in pages at a dead end. Without these names,
+/// sites offer another way to sign in. Extensions that bring their own passkeys can still add them.
+const NO_PASSKEYS: &str = "for(const n of['PublicKeyCredential','AuthenticatorResponse','AuthenticatorAssertionResponse','AuthenticatorAttestationResponse'])delete window[n]";
 /// On the Chrome Web Store, puts Brume's button where "Add to Chrome" is, which only works in Chrome.
 const STORE: &str = "if(top===self&&location.host=='chromewebstore.google.com'){let due=0;const put=()=>{due=0;
 for(const b of document.querySelectorAll('button[disabled]')){if(!/chrome/i.test(b.textContent)||b.nextSibling?.brume)continue;
@@ -99,6 +103,7 @@ fn add_scripts(u: &WKUserContentController) {
             &WKContentWorld::defaultClientWorld(mtm()),
         )) }
     }
+    unsafe { u.addUserScript(&WKUserScript::initWithSource_injectionTime_forMainFrameOnly(WKUserScript::alloc(mtm()), &ns(NO_PASSKEYS), WKUserScriptInjectionTime::AtDocumentStart, false)) };
 }
 /// Reads three numbers a page script sent.
 pub fn field_at(s: &str) -> Option<[f64; 3]> {
@@ -223,7 +228,6 @@ pub fn make(win: &Win, id: Id, k: Kind, c: &WKWebViewConfiguration) -> Rc<Live> 
         let pane = Pan::new(rect(0.0, 0.0, 800.0, 600.0));
         let clip = Pan::new(pane.bounds());
         let l = layer(&clip);
-        l.setCornerRadius(10.0);
         l.setMasksToBounds(true);
         clip.addSubview(&web);
         let bar = Pan::new(rect(0.0, 0.0, 0.0, 2.5));

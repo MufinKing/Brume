@@ -23,6 +23,72 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 const GAP: f64 = 8.0;
+/// Height of the bar with the address, and of the tabs when they are on top.
+const TOP: f64 = 44.0;
+const STRIP: f64 = 40.0;
+/// How far below the window's edge the bar and tabs float. The window buttons can't follow them lower.
+const EDGE: f64 = 4.0;
+/// Width of the sidebar when it shows only icons.
+const NARROW: f64 = 60.0;
+
+/// What decides where the parts of a window go.
+#[derive(Clone, Copy)]
+struct Look {
+    size: (f64, f64),
+    /// 0 left, 1 right, 2 on top.
+    tabs: u8,
+    bar: bool,
+    narrow: bool,
+    /// What compact mode hides here: the tabs, the bar.
+    hide: (bool, bool),
+    reveal: bool,
+    side: f64,
+    margin: f64,
+}
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Lights {
+    Tabs,
+    Bar,
+}
+struct Geo {
+    tabs: CGRect,
+    bar: CGRect,
+    page: CGRect,
+    /// The part that makes room for the window buttons.
+    lights: Lights,
+}
+fn geo(l: Look) -> Geo {
+    let (w, h) = l.size;
+    let (ht, hb) = (l.hide.0, l.hide.1 && l.bar);
+    let bar_h = if l.bar && !hb { TOP } else { 0.0 };
+    if l.tabs == 2 {
+        let strip = if ht { 0.0 } else { STRIP };
+        let tabs = if !ht { rect(0.0, 0.0, w, STRIP) } else { rect(GAP, if l.reveal { bar_h + EDGE } else { -STRIP - 20.0 }, w - 2.0 * GAP, STRIP) };
+        // Floating, the bar goes under the tabs, wherever they are.
+        let under = if ht { EDGE + STRIP + 4.0 } else { STRIP + 4.0 };
+        let bar = if !hb { rect(GAP, strip, w - 2.0 * GAP, TOP) } else { rect(GAP, if l.reveal { under } else { -TOP - 20.0 }, w - 2.0 * GAP, TOP) };
+        let y = (strip + bar_h).max(l.margin);
+        return Geo { tabs, bar, page: rect(l.margin, y, w - 2.0 * l.margin, h - y - l.margin), lights: if ht && !hb { Lights::Bar } else { Lights::Tabs } };
+    }
+    let right = l.tabs == 1;
+    let side = if ht { 0.0 } else { l.side };
+    // The page touches the sidebar, which has a margin of its own.
+    let (x0, x1) = if ht { (l.margin, w - l.margin) } else if right { (l.margin, w - side) } else { (side, w - l.margin) };
+    let y = bar_h.max(l.margin);
+    let page = rect(x0, y, x1 - x0, h - y - l.margin);
+    // A narrow sidebar has no room for the window buttons, so the bar runs above it.
+    let (b0, b1) = if l.narrow && !hb || ht { (GAP, w - GAP) } else if right { (GAP, w - side) } else { (side, w - GAP) };
+    let bar = if !hb { rect(b0, 0.0, b1 - b0, TOP) } else { rect(b0 + GAP, if l.reveal { EDGE } else { -TOP - 20.0 }, b1 - b0 - 2.0 * GAP, TOP) };
+    let tabs = if ht {
+        let y = if hb { EDGE + TOP + GAP } else { bar_h.max(GAP) };
+        let out = if right { w + 20.0 } else { -l.side - 20.0 };
+        rect(if !l.reveal { out } else if right { w - l.side - GAP } else { GAP }, y, l.side, h - y - GAP)
+    } else {
+        let y = if l.narrow { bar_h } else { 0.0 };
+        rect(if right { w - l.side } else { 0.0 }, y, l.side, h - y)
+    };
+    Geo { tabs, bar, page, lights: if l.narrow || l.bar && (ht || right) { Lights::Bar } else { Lights::Tabs } }
+}
 /// A button that floats over a page.
 fn pill(symbol: &str, tip: &str, text: &str, size: (f64, f64), act: impl Fn() + 'static) -> Retained<Pan> {
     let v = Pan::new(rect(0.0, 0.0, size.0, size.1));
@@ -45,8 +111,6 @@ fn pill(symbol: &str, tip: &str, text: &str, size: (f64, f64), act: impl Fn() + 
 const ADD: (f64, f64) = (150.0, 40.0);
 /// Size of the password offer.
 const OFFER: (f64, f64) = (190.0, 36.0);
-/// Height of the bar above the page.
-const TOP: f64 = 44.0;
 
 pub struct Glance {
     pub tab: Id,
@@ -224,16 +288,38 @@ impl Win {
 
     // --- layout ---
 
-    /// Lines the window buttons up with the sidebar's first row, and hides them with it.
+    fn look(&self) -> Look {
+        let b = self.root.bounds().size;
+        let s = app().settings.borrow();
+        let (on, bar) = (self.compact.get(), s.bar());
+        Look {
+            size: (b.width, b.height),
+            tabs: s.tabs,
+            bar,
+            narrow: s.narrow(),
+            hide: (on && !(bar && s.compact_hide == 1), on && bar && s.compact_hide >= 1),
+            reveal: self.reveal.get(),
+            side: if s.narrow() { NARROW } else { self.side_width() },
+            margin: s.margin,
+        }
+    }
+    /// The part that makes room for the window buttons.
+    pub fn lights(&self) -> Lights {
+        geo(self.look()).lights
+    }
+
+    /// Lines the window buttons up with the row they share, and hides them with it.
     pub fn place_lights(&self) {
         let full = self.ns.styleMask().contains(NSWindowStyleMask::FullScreen);
-        let hide = self.compact.get() && !self.reveal.get() && !full && !app().settings.borrow().top_bar;
+        let k = self.look();
+        let g = geo(k);
+        let (r, hidden) = match g.lights { Lights::Tabs => (g.tabs, k.hide.0), Lights::Bar => (g.bar, k.hide.1) };
+        let (x, y) = if g.lights == Lights::Tabs && k.tabs != 2 { (r.origin.x + 18.0, r.origin.y + 20.0) } else { (r.origin.x.max(GAP) + 10.0, r.origin.y + r.size.height / 2.0) };
         for (i, b) in [NSWindowButton::CloseButton, NSWindowButton::MiniaturizeButton, NSWindowButton::ZoomButton].into_iter().enumerate() {
             let Some(b) = self.ns.standardWindowButton(b) else { continue };
-            b.setHidden(hide);
+            b.setHidden(hidden && !k.reveal && !full);
             if !full && let Some(h) = unsafe { b.superview() }.map(|v| v.frame().size.height) {
-                let y = h - 20.0 - b.frame().size.height / 2.0;
-                b.setFrameOrigin(CGPoint::new(18.0 + 20.0 * i as f64, y.max(0.0)));
+                b.setFrameOrigin(CGPoint::new(x + 20.0 * i as f64, (h - y - b.frame().size.height / 2.0).max(0.0)));
             }
         }
     }
@@ -244,28 +330,23 @@ impl Win {
 
     pub fn layout(self: &Rc<Self>, anim: bool) {
         let b = self.root.bounds().size;
-        let w = self.side_width();
-        let compact = self.compact.get();
+        let k = self.look();
+        let g = geo(k);
         instantly(|| {
             self.tint.setFrame(rect(0.0, 0.0, b.width, b.height));
             self.grad.setFrame(rect(0.0, 0.0, b.width, b.height));
         });
-        let sx = if compact && !self.reveal.get() { -w - 20.0 } else if compact { GAP } else { 0.0 };
-        let top = app().settings.borrow().top_bar;
-        // Floating, it stays clear of the bar above the page.
-        let (sy, sh) = if compact && top { (TOP, b.height - TOP - GAP) } else if compact { (GAP, b.height - 2.0 * GAP) } else { (0.0, b.height) };
-        set_frame(&self.side.pan, rect(sx, sy, w, sh), anim);
-        self.side.set_floating(compact);
-        let x = if compact { GAP } else { w };
-        let y = if top { TOP } else { GAP };
-        self.side.top.setHidden(!top);
-        set_frame(&self.side.top, rect(x, 0.0, b.width - x - GAP, if top { TOP } else { 0.0 }), anim);
+        set_frame(&self.side.pan, g.tabs, anim);
+        self.side.top.setHidden(!k.bar);
+        set_frame(&self.side.top, g.bar, anim);
+        self.side.set_floating(k.hide.0, k.hide.1);
         self.side.arrange_top(self);
-        set_frame(&self.area, rect(x, y, b.width - x - GAP, b.height - y - GAP), anim);
-        let a = CGSize::new((b.width - x - GAP).max(0.0), (b.height - y - GAP).max(0.0));
+        let p = g.page;
+        set_frame(&self.area, p, anim);
+        let a = CGSize::new(p.size.width.max(0.0), p.size.height.max(0.0));
         self.empty.setFrame(rect(20.0, a.height / 2.0 - 12.0, a.width - 40.0, 24.0));
         self.layout_panes(a, anim);
-        self.find.pan.setFrame(rect(b.width - 356.0, y + 10.0, 336.0, 40.0));
+        self.find.pan.setFrame(rect(p.origin.x + a.width - 348.0, p.origin.y + 10.0, 336.0, 40.0));
         self.bar.shade.setFrame(rect(0.0, 0.0, b.width, b.height));
         self.bar.layout();
         self.place_toast();
@@ -277,15 +358,15 @@ impl Win {
         let (a, z) = accent(c);
         let dark = is_dark(&self.root);
         let alpha = if self.private { 0.0 } else if dark { 0.22 } else { 0.38 };
-        let (a, z) = (rgba(a, alpha), rgba(z, alpha * 0.6));
+        let alpha = alpha * app().settings.borrow().tint;
+        let (a, z) = (rgba(a, alpha.min(1.0)), rgba(z, (alpha * 0.6).min(1.0)));
         let (ca, cz) = (a.CGColor(), z.CGColor());
         let arr: Retained<NSArray<AnyObject>> = NSArray::from_retained_slice(&[cg_any(&ca), cg_any(&cz)]);
         unsafe { self.grad.setColors(Some(&arr)) };
         self.grad.setStartPoint(CGPoint::new(0.0, 0.0));
         self.grad.setEndPoint(CGPoint::new(1.0, 1.0));
         for l in self.lives.borrow().values() {
-            fill(&l.bar, Some(&rgba(accent(c).0, 1.0)));
-            fill(&l.clip, Some(&NSColor::windowBackgroundColor()));
+            self.paint_live(l);
         }
         self.side.repaint();
         self.bar.repaint();
@@ -359,6 +440,7 @@ impl Win {
         let c = self.s.borrow().cur_ws().color;
         fill(&l.bar, Some(&rgba(accent(c).0, 1.0)));
         fill(&l.clip, Some(&NSColor::windowBackgroundColor()));
+        layer(&l.clip).setCornerRadius(app().settings.borrow().corners);
         let s = layer(&l.pane);
         s.setShadowOpacity(0.18);
         s.setShadowRadius(5.0);
@@ -1048,7 +1130,7 @@ impl Win {
     /// Slides the floating sidebar in or out from the keyboard.
     pub fn toggle_reveal(self: &Rc<Self>) {
         if !self.compact.get() {
-            return self.toast("The sidebar floats in compact mode (\u{2318}S)");
+            return self.toast("This works in compact mode (\u{2318}S)");
         }
         self.reveal.set(!self.reveal.get());
         self.animate_layout();
@@ -1172,14 +1254,15 @@ impl Win {
             }
         });
     }
-    /// Shows the hidden sidebar when the pointer touches the window's left edge.
+    /// Shows what compact mode hides when the pointer touches the edge it is on.
     pub fn mouse_at(self: &Rc<Self>, p: CGPoint) {
         if !self.compact.get() {
             return;
         }
-        let shown = self.reveal.get();
-        let want = if shown { p.x < self.side_width() + 28.0 } else { p.x <= 5.0 };
-        if want != shown {
+        let k = self.look();
+        let p = self.root.convertPoint_fromView(p, None);
+        let want = reveals(k, (p.x, p.y));
+        if want != k.reveal {
             self.reveal.set(want);
             self.animate_layout();
         }
@@ -1318,7 +1401,7 @@ fn app_compact() -> bool {
 
 fn size_live(l: &Live, s: CGSize, anim: bool) {
     set_frame(&l.clip, rect(0.0, 0.0, s.width, s.height), anim);
-    shadow_path(&l.pane, s, 10.0, anim);
+    shadow_path(&l.pane, s, app().settings.borrow().corners, anim);
     if anim {
         // The page is laid out once, large enough for both ends, instead of on every frame.
         // `animate_layout` trims it to size when the clip around it has arrived.
@@ -1327,6 +1410,19 @@ fn size_live(l: &Live, s: CGSize, anim: bool) {
     } else {
         set_frame(&l.web, rect(0.0, 0.0, s.width, s.height), false);
     }
+}
+
+/// Whether the hidden parts should show with the pointer at `p`: at their edge, then until it moves away.
+fn reveals(k: Look, p: (f64, f64)) -> bool {
+    if k.reveal {
+        let g = geo(k);
+        let near = |r: CGRect| p.0 > r.origin.x - 28.0 && p.0 < r.origin.x + r.size.width + 28.0 && p.1 > r.origin.y - 28.0 && p.1 < r.origin.y + r.size.height + 28.0;
+        // Up to the window's edge, where the pointer that opened it still is.
+        let above = |r: CGRect| p.1 < r.origin.y + r.size.height + 28.0;
+        return k.hide.0 && if k.tabs == 2 { above(g.tabs) } else { near(g.tabs) } || k.hide.1 && above(g.bar);
+    }
+    let top = k.hide.1 || k.hide.0 && k.tabs == 2;
+    top && p.1 <= 5.0 || k.hide.0 && (k.tabs == 0 && p.0 <= 5.0 || k.tabs == 1 && p.0 >= k.size.0 - 5.0)
 }
 
 /// Core Graphics colours are valid Objective-C objects, which is what the gradient expects.
@@ -1375,3 +1471,41 @@ impl Live {
     }
 }
 
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Every layout: nothing that shows overlaps the page unless it floats, and nothing leaves the window.
+    #[test]
+    fn parts_fit() {
+        let on = |a: CGRect, b: CGRect| a.origin.x + a.size.width > b.origin.x + 0.1 && b.origin.x + b.size.width > a.origin.x + 0.1 && a.origin.y + a.size.height > b.origin.y + 0.1 && b.origin.y + b.size.height > a.origin.y + 0.1;
+        for n in 0..3 * 2 * 2 * 4 * 2 * 3 {
+            let (tabs, n) = ((n % 3) as u8, n / 3);
+            let (top, n) = (n % 2 == 1, n / 2);
+            let (narrow, n) = (n % 2 == 1 && tabs != 2, n / 2);
+            let bar = top || narrow || tabs == 2;
+            let (hide, n) = ((n % 2 == 1 && (bar || n % 4 < 2), n % 4 > 1 && bar), n / 4);
+            let (reveal, n) = (n % 2 == 1, n / 2);
+            let k = Look { size: (900.0, 600.0), tabs, bar, narrow, hide, reveal, side: if narrow { NARROW } else { 240.0 }, margin: [0.0, 8.0, 14.0][n] };
+            let g = geo(k);
+            let what = format!("tabs {tabs} bar {bar} narrow {narrow} hide {hide:?} reveal {reveal} margin {}", k.margin);
+            let win = rect(0.0, 0.0, 900.0, 600.0);
+            assert!(g.page.origin.x >= 0.0 && g.page.origin.x + g.page.size.width <= 900.0 && g.page.origin.y + g.page.size.height <= 600.0, "{what}");
+            assert!(g.page.size.width >= 600.0 && g.page.size.height > 480.0, "{what}");
+            assert_eq!(on(g.tabs, g.page), hide.0 && reveal, "tabs, {what}");
+            assert!(!bar || on(g.bar, g.page) == (hide.1 && reveal), "bar, {what}");
+            assert!(!bar || !on(g.bar, g.tabs) || !on(g.tabs, win), "bar on tabs, {what}");
+            assert_eq!(on(g.tabs, win), !hide.0 || reveal, "{what}");
+            // The window buttons go with a part that exists, and return with the pointer.
+            assert!(bar || g.lights == Lights::Tabs, "{what}");
+            if hide.0 || hide.1 {
+                let shut = Look { reveal: false, ..k };
+                assert!(!reveals(shut, (450.0, 300.0)), "{what}");
+                let edge = if hide.1 || tabs == 2 { (450.0, 1.0) } else if tabs == 0 { (1.0, 300.0) } else { (899.0, 300.0) };
+                assert!(reveals(shut, edge), "{what}");
+                assert!(reveals(Look { reveal: true, ..k }, edge), "stays open at the edge, {what}");
+            }
+        }
+    }
+}

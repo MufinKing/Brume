@@ -261,6 +261,8 @@ pub struct RowData {
     pub loading: bool,
     pub audio: bool,
     pub tile: bool,
+    /// Only the icon shows, for tabs in a narrow sidebar and pinned ones on top.
+    pub mini: bool,
     pub header: bool,
     pub closable: bool,
     /// Close button in place of the icon instead of on the right.
@@ -442,7 +444,7 @@ impl Row {
             l.setBorderWidth(if d.selected { 2.0 } else { 0.0 });
             l.setBorderColor(Some(&rgba(accent(d.color).0, 0.9).CGColor()));
         }
-        let show = d.closable && !d.tile && hover;
+        let show = d.closable && !d.tile && !d.mini && hover;
         if iv.close.get().unwrap().isHidden() == show {
             iv.close.get().unwrap().setHidden(!show);
             drop(d);
@@ -458,11 +460,14 @@ impl Row {
         if d.selected {
             shadow_path(self, b, layer(self).cornerRadius(), false);
         }
-        iv.text.setHidden(d.tile);
-        if d.tile {
+        iv.text.setHidden(d.tile || d.mini);
+        if d.tile || d.mini {
+            let s = if d.tile { 20.0 } else { 16.0 };
             iv.icon.setHidden(false);
-            iv.icon.setFrame(rect((b.width - 20.0) / 2.0, (b.height - 20.0) / 2.0, 20.0, 20.0));
-            sound.setHidden(true);
+            iv.icon.setFrame(rect((b.width - s) / 2.0, (b.height - s) / 2.0, s, s));
+            // Small, in the corner, so the icon stays clickable.
+            sound.setHidden(!d.audio || d.tile);
+            sound.setFrame(rect(b.width - 15.0, 0.0, 15.0, 15.0));
             return;
         }
         let x = 10.0 + d.indent;
