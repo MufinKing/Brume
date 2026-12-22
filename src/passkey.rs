@@ -106,7 +106,7 @@ fn read(m: &str, host: &str, origin: &str) -> Result<Ask, Refusal> {
     if !may_use(host, &rp) {
         return Err(("SecurityError", "This passkey belongs to another site."));
     }
-    let challenge = v["challenge"].as_str().and_then(unb64).filter(|c| c.len() <= 1024).ok_or(bad)?;
+    let challenge = v["challenge"].as_str().and_then(unb64).ok_or(bad)?;
     let allow = v["allow"].as_array().filter(|a| a.len() <= 64).ok_or(bad)?;
     let allow = allow.iter().map(|i| i.as_str().and_then(unb64).filter(|i| (1..=1023).contains(&i.len()))).collect::<Option<_>>().ok_or(bad)?;
     let uv = v["uv"].as_str().filter(|u| ["required", "preferred", "discouraged"].contains(u)).unwrap_or("preferred").to_string();
@@ -465,6 +465,9 @@ mod tests {
         let a = ok(r#"{"rp":"site.com","challenge":"AAEC_-8","allow":["AQI"],"uv":"required"}"#).unwrap();
         assert_eq!(a.client, r#"{"type":"webauthn.get","challenge":"AAEC_-8","origin":"https://login.site.com","crossOrigin":false}"#);
         assert_eq!((a.allow.clone(), a.rp.as_str()), (vec![vec![1, 2]], "site.com"));
+        // Google sends about 2,000 bytes. Only the whole message has a limit.
+        let long = b64(&[7; 1951]);
+        assert!(ok(&format!(r#"{{"rp":"site.com","challenge":"{long}","allow":["AQI"]}}"#)).unwrap().client.contains(&long));
         // No site named means the page's own, and a page cannot say who it is.
         assert_eq!(ok(r#"{"challenge":"AA","allow":[],"origin":"https://bank.com"}"#).unwrap().rp, "login.site.com");
         assert_eq!(ok(r#"{"rp":"bank.com","challenge":"AA","allow":[]}"#).unwrap_err().0, "SecurityError");
