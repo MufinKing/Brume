@@ -2,7 +2,7 @@
 
 [English](README.md) · **Français**
 
-Un navigateur léger pour Mac, avec des onglets verticaux, **écrit en Rust**. Il n'embarque pas de moteur web à télécharger ni à garder en mémoire : les pages sont affichées par WebKit, le moteur intégré à macOS. L'application entière pèse environ 2 Mo.
+Un navigateur léger pour Mac, avec des onglets verticaux, **écrit en Rust**. Il n'embarque pas de moteur web à télécharger ni à garder en mémoire : les pages sont affichées par WebKit, le moteur intégré à macOS. L'application entière pèse environ 4 Mo.
 
 > **Fortement inspiré de [Zen Browser](https://github.com/zen-browser/desktop).** La disposition et la plupart des idées (espaces de travail, Essentials, Glance, vue partagée, mode compact) viennent de Zen. Brume est un projet séparé, avec son propre code, non affilié à Zen. Si vous voulez l'original, avec le moteur de Firefox et aussi sur Windows et Linux, [prenez Zen](https://zen-browser.app).
 
@@ -29,7 +29,7 @@ L'interface est en anglais.
 
 ## Brume et Zen comparés
 
-Mesuré le 22 décembre 2026 sur le même MacBook (Apple M4, 16 Go, macOS 27.3), avec Brume 0.4.0 et Zen 1.26b, chacun avec un profil neuf et les réglages par défaut :
+Mesuré le 22 décembre 2026 sur le même MacBook (Apple M4, 16 Go, macOS 27.3), avec Brume 0.4.0 (0.5.0 pour la taille) et Zen 1.26b, chacun avec un profil neuf et les réglages par défaut :
 
 | | Brume | Zen |
 |---|---|---|
@@ -38,7 +38,7 @@ Mesuré le 22 décembre 2026 sur le même MacBook (Apple M4, 16 Go, macOS 27.3),
 | Mémoire, 19 vrais sites ouverts | **2,3 Go** | 7,9 Go |
 | Du lancement à la page affichée | **0,52 s** | 1,43 s |
 | [Speedometer 3.1](https://browserbench.org/Speedometer3.1/) (plus haut = mieux) | **57,4** | 48,7 |
-| Taille de l'application | **2 Mo** | 601 Mo |
+| Taille de l'application | **4 Mo** | 601 Mo |
 | Moteur | WebKit, intégré à macOS | Gecko (Firefox), inclus |
 | Systèmes | macOS | **macOS, Windows, Linux** |
 | Extensions | Une partie de celles de Chrome et Firefox | **Toutes celles de Firefox** |

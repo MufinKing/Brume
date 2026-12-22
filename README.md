@@ -2,7 +2,7 @@
 
 **English** · [Français](README.fr.md)
 
-A light Mac browser with vertical tabs, **written in Rust**. It has no engine of its own to download or keep in memory: pages are drawn by WebKit, the engine built into macOS. The whole app is about 2 MB.
+A light Mac browser with vertical tabs, **written in Rust**. It has no engine of its own to download or keep in memory: pages are drawn by WebKit, the engine built into macOS. The whole app is about 4 MB.
 
 > **Strongly inspired by [Zen Browser](https://github.com/zen-browser/desktop).** The layout and most of the ideas (workspaces, Essentials, Glance, split view, compact mode) come from Zen. Brume is a separate project with its own code, not affiliated with Zen. If you want the original, with the Firefox engine and on Windows and Linux too, [get Zen](https://zen-browser.app).
 
@@ -27,7 +27,7 @@ A light Mac browser with vertical tabs, **written in Rust**. It has no engine of
 
 ## Brume and Zen compared
 
-Measured on 22 December 2026 on the same MacBook (Apple M4, 16 GB, macOS 27.3), with Brume 0.4.0 and Zen 1.26b, each with a new profile and default settings:
+Measured on 22 December 2026 on the same MacBook (Apple M4, 16 GB, macOS 27.3), with Brume 0.4.0 (0.5.0 for the size) and Zen 1.26b, each with a new profile and default settings:
 
 | | Brume | Zen |
 |---|---|---|
@@ -36,7 +36,7 @@ Measured on 22 December 2026 on the same MacBook (Apple M4, 16 GB, macOS 27.3), 
 | Memory, 19 real sites open | **2.3 GB** | 7.9 GB |
 | Start until a page is on screen | **0.52 s** | 1.43 s |
 | [Speedometer 3.1](https://browserbench.org/Speedometer3.1/) (higher is better) | **57.4** | 48.7 |
-| Size of the app | **2 MB** | 601 MB |
+| Size of the app | **4 MB** | 601 MB |
 | Engine | WebKit, part of macOS | Gecko (Firefox), included |
 | Systems | macOS | **macOS, Windows, Linux** |
 | Extensions | Some of Chrome's and Firefox's | **All of Firefox's** |
