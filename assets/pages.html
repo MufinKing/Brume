@@ -1,0 +1,144 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="color-scheme" content="light dark">
+<title>Brume</title>
+<style>
+:root{--bg:#fbfbfc;--fg:#1c1d21;--dim:#6a6d76;--line:#0000001a;--card:#fff;--hover:#0000000d;--accent:#4a6fe0;--bad:#c0392b}
+@media (prefers-color-scheme:dark){:root{--bg:#1d1e22;--fg:#ececf0;--dim:#a0a3ad;--line:#ffffff1f;--card:#26272c;--hover:#ffffff12;--accent:#8ea8ff;--bad:#ff8a7a}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.5 -apple-system,system-ui;display:grid;grid-template-columns:190px minmax(0,680px);gap:40px;padding:48px 32px 80px;justify-content:center}
+nav{display:flex;flex-direction:column;gap:2px;position:sticky;top:48px;align-self:start}
+nav a{color:inherit;text-decoration:none;padding:7px 12px;border-radius:9px}
+nav a:hover{background:var(--hover)}
+nav a[aria-current]{background:var(--hover);font-weight:600}
+h1{font-size:26px;font-weight:650;margin:0 0 20px;letter-spacing:-.01em}
+h2{font-size:13px;font-weight:600;color:var(--dim);margin:28px 0 8px}
+.set{display:flex;align-items:center;gap:16px;padding:14px 0;border-bottom:1px solid var(--line)}
+.set>div{flex:1;min-width:0}
+.set p,.dim{margin:0;color:var(--dim);font-size:13px}
+button,select,input{font:inherit;color:inherit}
+button,select{border:1px solid var(--line);background:var(--card);border-radius:8px;padding:5px 12px;cursor:pointer}
+button:hover{background:var(--hover)}
+button.x{border:0;background:none;color:var(--dim);padding:4px 8px}
+button:disabled{opacity:.5;cursor:default}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+input[type=search]{width:100%;border:1px solid var(--line);background:var(--card);border-radius:10px;padding:9px 14px;margin-bottom:12px}
+input[type=checkbox]{appearance:none;width:38px;height:22px;border-radius:11px;background:var(--line);position:relative;cursor:pointer;transition:background .18s;flex:none;margin:0}
+input[type=checkbox]::after{content:"";position:absolute;width:18px;height:18px;border-radius:50%;background:#fff;top:2px;left:2px;transition:transform .18s;box-shadow:0 1px 2px #0004}
+input[type=checkbox]:checked{background:var(--accent)}
+input[type=checkbox]:checked::after{transform:translateX(16px)}
+.row{display:flex;align-items:center;gap:12px;padding:7px 10px;margin:0 -10px;border-radius:9px}
+.row:hover{background:var(--hover)}
+.row a{flex:1;min-width:0;color:inherit;text-decoration:none;display:flex;gap:10px;align-items:baseline}
+.row b{font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.row span{color:var(--dim);font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex:none;max-width:200px}
+.row time{color:var(--dim);font-size:12px;font-variant-numeric:tabular-nums;width:44px;flex:none}
+.bad{color:var(--bad)}
+progress{width:110px;accent-color:var(--accent)}
+@media (prefers-reduced-motion:reduce){*{transition:none!important}}
+@media (max-width:640px){body{grid-template-columns:1fr;gap:20px;padding:24px 20px}nav{position:static;flex-direction:row;flex-wrap:wrap}}
+</style>
+<nav aria-label="Sections"></nav>
+<main></main>
+<script>
+const call=async(cmd,x={})=>JSON.parse(await webkit.messageHandlers.brume.postMessage(JSON.stringify({cmd,...x})));
+const el=(t,p={},...c)=>{const e=document.createElement(t);for(const k in p)k.startsWith('on')?e[k]=p[k]:k in e?e[k]=p[k]:e.setAttribute(k,p[k]);e.append(...c.filter(x=>x!=null));return e};
+const main=document.querySelector('main');
+const names={settings:'Settings',extensions:'Extensions',bookmarks:'Bookmarks',history:'History',downloads:'Downloads'};
+const page=location.host in names?location.host:'settings';
+document.title=names[page];
+document.querySelector('nav').append(...Object.entries(names).map(([k,v])=>{const a=el('a',{href:'brume://'+k},v);if(k==page)a.setAttribute('aria-current','page');return a}));
+main.append(el('h1',{},names[page]));
+const body=el('div');main.append(body);
+const set=(title,note,...ctl)=>el('div',{className:'set'},el('div',{},title,el('p',{},note)),...ctl);
+const toggle=(on,label,f)=>el('input',{type:'checkbox',checked:on,'aria-label':label,onchange:e=>f(e.target.checked)});
+const pick=(opts,val,label,f)=>{const s=el('select',{'aria-label':label,onchange:e=>f(+e.target.value)},...opts.map(([v,t])=>el('option',{value:v},t)));s.value=val;return s};
+const go=u=>e=>{e.preventDefault();call('open',{url:u})};
+const confirmBtn=(t,sure,f)=>{const b=el('button',{onclick:async()=>{if(b.dataset.sure){b.disabled=true;await f(b)}else{b.dataset.sure=1;b.textContent=sure;setTimeout(()=>{delete b.dataset.sure;if(!b.disabled)b.textContent=t},4000)}}},t);return b};
+
+async function settings(s){
+  s=s||await call('state');const c=s.settings,put=(key,value)=>call('set',{key,value}).then(settings);
+  const filters=el('button',{onclick:async()=>{filters.disabled=true;filters.textContent='Updating…';const r=await call('update_filters');if(r.error){note.textContent=r.error;note.className='bad';filters.disabled=false;filters.textContent='Try again'}else settings(r)}},c.filters_updated?'Update':'Get full lists');
+  const note=el('p',{},c.filters_updated?'EasyList and EasyPrivacy, updated '+new Date(c.filters_updated*1000).toLocaleDateString():'A short built-in list is in use. Get EasyList and EasyPrivacy to block far more.');
+  const zen=el('button',{disabled:!s.zen,onclick:async()=>{zen.disabled=true;const r=await call('import_zen');s.zenDone=r.error||`Imported ${r.tabs} tabs, ${r.bookmarks} bookmarks, ${r.history} pages of history and ${r.settings} settings.${r.extensions?' Brume is getting your extensions ready and will ask before adding new ones.':''}`;if(r.error)zenNote.textContent=r.error;else{const n=await call('state');n.zenDone=s.zenDone;settings(n)}}},'Import');
+  const zenNote=el('p',{},s.zenDone||(s.zen?'Copies workspaces, tabs, bookmarks, history and matching settings, then asks before adding your extensions. Not logins. Zen can stay open.':'No Zen profile was found on this Mac.'));
+  const updNote=el('p',{},'WebKit, which draws the pages, is updated by macOS.');
+  const upd=el('button',{onclick:async()=>{upd.disabled=true;updNote.textContent='Checking…';updNote.textContent=(await call('check_update')).text;upd.disabled=false}},'Check now');
+  body.replaceChildren(
+    el('h2',{},'Search'),
+    set('Search engine','Used by the address bar.',pick(s.engines.map((e,i)=>[i,e]),c.engine,'Search engine',v=>put('engine',v))),
+    set('Search suggestions',s.suggests[c.engine]?'Sends what you type to '+s.engines[c.engine]+'. Never in private windows.':s.engines[c.engine]+' is not supported. Try Google or DuckDuckGo.',toggle(c.suggest,'Search suggestions',v=>put('suggest',v))),
+    set('Default browser','macOS asks you to confirm.',el('button',{onclick:()=>call('make_default')},'Make default')),
+    el('h2',{},'Appearance'),
+    set('Theme','Websites that have a dark version follow it.',pick([[0,'Same as macOS'],[1,'Light'],[2,'Dark']],c.look,'Theme',v=>put('look',v))),
+    set('Toolbar above the page','Moves the address, buttons and extensions out of the sidebar.',toggle(c.top_bar,'Toolbar above the page',v=>put('top_bar',v))),
+    set('Show extension icons',iconsNote,toggle(c.ext_icons,'Show extension icons',v=>put('ext_icons',v))),
+    set('Start in compact mode','The sidebar stays hidden until you reach the left edge.',toggle(c.compact_start,'Start in compact mode',v=>put('compact_start',v))),
+    set('Smooth animations','Also when macOS is set to reduce motion.',toggle(c.motion,'Smooth animations',v=>put('motion',v))),
+    el('h2',{},'Tabs'),
+    set('New Tab button in the sidebar','⌘T always works.',toggle(c.new_tab_button,'New Tab button in the sidebar',v=>put('new_tab_button',v))),
+    set('Close button on the left','',toggle(c.close_left,'Close button on the left',v=>put('close_left',v))),
+    set('Ctrl-Tab by last use','Hold Ctrl and press Tab to pick from your latest tabs.',toggle(c.recent_tabs,'Ctrl-Tab by last use',v=>put('recent_tabs',v))),
+    el('h2',{},'Memory'),
+    set('Put unused tabs to sleep',`${s.awake} of ${s.tabs} tabs are awake. Tabs that keep the processor busy sleep sooner, as do the oldest ones when memory adds up. Pinned tabs, tabs playing sound and tabs with unsent text stay awake.`,pick([[5,'After 5 minutes'],[10,'After 10 minutes'],[30,'After 30 minutes'],[60,'After 1 hour'],[0,'Never']],c.sleep_minutes,'Sleep after',v=>put('sleep_minutes',v))),
+    el('h2',{},'Privacy'),
+    set('Block ads and trackers','Pages load faster and use less memory.',toggle(c.block_ads,'Block ads and trackers',v=>put('block_ads',v))),
+    el('div',{className:'set'},el('div',{},'Filter lists',note),filters),
+    set('Offer passwords','Shows a button for Apple Passwords under sign-in fields. Turn it off if you use another password manager.',toggle(c.offer_passwords,'Offer passwords',v=>put('offer_passwords',v))),
+    set('Ask sites not to track me','Sends Global Privacy Control, the successor of Do Not Track. Applies to tabs opened from now on.',toggle(c.no_track,'Ask sites not to track me',v=>put('no_track',v))),
+    ...c.ad_exceptions.map(h=>set(h,'Ads allowed on this site.',el('button',{onclick:()=>put('ad_exceptions',h)},'Block again'))),
+    set('Cookies and site data','Signs you out of every site.',confirmBtn('Clear…','Click again to clear',async b=>{await call('clear_sites');b.textContent='Cleared'})),
+    el('h2',{},'Bring your things'),
+    el('div',{className:'set'},el('div',{},'Import from Zen',zenNote),zen),
+    el('h2',{},'Updates'),
+    el('div',{className:'set'},el('div',{},'Brume '+s.version,updNote),upd),
+    set('Check for updates every day','Asks GitHub for the latest version. Brume always asks before installing one.',toggle(c.updates,'Check for updates every day',v=>put('updates',v))));
+}
+function listing(cmd,del,extra){
+  const box=el('div'),q=el('input',{type:'search',placeholder:'Search '+names[page].toLowerCase(),'aria-label':'Search',oninput:()=>{clearTimeout(q.t);q.t=setTimeout(load,120)}});
+  async function load(){
+    const v=await call(cmd,{q:q.value});let day='';box.replaceChildren();
+    if(!v.length)box.append(el('p',{className:'dim'},q.value?'Nothing matches.':cmd=='history'?'Pages you visit appear here.':'Press ⌘D on a page to bookmark it.'));
+    for(const e of v){
+      const d=new Date(e.time*1000),k=d.toLocaleDateString(undefined,{weekday:'long',day:'numeric',month:'long'});
+      if(cmd=='history'&&k!=day)box.append(el('h2',{},day=k));
+      const row=el('div',{className:'row'},cmd=='history'?el('time',{},d.toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'})):null,
+        el('a',{href:e.url,title:e.url,onclick:go(e.url)},el('b',{},e.title||e.url),el('span',{},new URL(e.url).host)),
+        el('button',{className:'x','aria-label':'Remove '+(e.title||e.url),onclick:async()=>{await call(del,{url:e.url});row.remove()}},'✕'));
+      box.append(row);
+    }
+  }
+  body.append(q,...extra?[extra(load)]:[],box);load();
+}
+let had;
+async function downloads(){
+  const v=await call('downloads'),k=JSON.stringify(v.map(d=>[d.id,d.state]));
+  // Rebuilding moves keyboard focus, so while nothing but progress changes only the bars move.
+  if(k==had){const p=body.querySelectorAll('progress');v.filter(d=>d.state=='running').forEach((d,i)=>p[i].value=d.progress)}
+  else{had=k;body.replaceChildren(...v.length?v.map(d=>el('div',{className:'set'},el('div',{},d.name,el('p',{className:d.state=='failed'?'bad':''},d.state=='running'?'From '+d.from:d.state=='done'?'Saved in Downloads':d.state=='failed'?'Failed':'Cancelled')),
+    d.state=='running'?el('progress',{max:1,value:d.progress,'aria-label':'Progress'}):null,
+    d.state=='running'?el('button',{onclick:()=>call('cancel',{id:d.id}).then(downloads)},'Cancel'):d.state=='done'&&d.extension?el('button',{onclick:()=>call('install',{id:d.id})},'Add extension…'):null,
+    d.state=='done'?el('button',{onclick:()=>call('reveal',{id:d.id})},'Show in Finder'):null)):[el('p',{className:'dim'},'Files you download appear here until you quit.')])}
+  setTimeout(downloads,v.some(d=>d.state=='running')?500:2500);
+}
+let seen;
+const iconsNote='When off, your extensions are in the menu of the slider button next to the address.';
+async function extensions(){
+  const v=await call('extensions'),icons=(await call('state')).settings.ext_icons,k=JSON.stringify([v,icons]);
+  if(k!=seen){seen=k;
+  body.replaceChildren(set('Browse extensions','Opens the Chrome Web Store. On the page of an extension you like, press Add to Brume.',el('button',{onclick:go('https://chromewebstore.google.com/category/extensions')},'Open store')),
+    el('div',{className:'set'},el('div',{},'Add from a file',el('p',{},'Choose a .xpi, .crx or .zip package. Packages you download can also be added from Downloads. Some extensions made for Chrome or Firefox use features WebKit does not have.')),el('button',{onclick:()=>call('ext_add')},'Choose file…')),
+    set('Show extension icons',iconsNote,toggle(icons,'Show extension icons',on=>call('set',{key:'ext_icons',value:on}))),
+    ...v.map(x=>el('div',{className:'set'},el('div',{},x.name,el('p',{className:x.error?'bad':''},x.error||'Version '+x.version)),
+      el('label',{className:'dim'},'In private windows '),toggle(x.private,x.name+' in private windows',on=>call('ext_private',{id:x.id,on})),
+      el('button',{disabled:!x.enabled,onclick:()=>call('ext_options',{id:x.id})},'Options'),
+      confirmBtn('Remove','Sure?',()=>call('ext_remove',{id:x.id}).then(extensions)),
+      toggle(x.enabled,x.name,on=>call('ext_enable',{id:x.id,on}).then(extensions)))));}
+  clearTimeout(extensions.t);extensions.t=setTimeout(extensions,1500);
+}
+({settings:()=>settings(),downloads,extensions,
+  history:()=>listing('history','forget',load=>confirmBtn('Clear history…','Click again to clear all',async b=>{await call('clear_history');b.disabled=false;b.textContent='Clear history…';load()})),
+  bookmarks:()=>listing('bookmarks','unbookmark')})[page]();
+</script>
+</html>

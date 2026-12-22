@@ -1,0 +1,6 @@
+target/
+dist/
+test-ext/
+.DS_Store
+*.pem
+!assets/update.pem

@@ -1,0 +1,32 @@
+[package]
+name = "brume"
+version = "0.4.0"
+edition = "2024"
+description = "A light, vertical-tab browser for macOS"
+license = "MIT"
+repository = "https://github.com/MufinKing/Brume"
+publish = false
+
+[dependencies]
+block2 = "0.6"
+objc2 = "0.6"
+objc2-foundation = "0.3.2"
+objc2-app-kit = "0.3.2"
+objc2-web-kit = "0.3.2"
+objc2-quartz-core = "0.3.2"
+objc2-core-foundation = "0.3.2"
+objc2-core-graphics = "0.3.2"
+rusqlite = "0.44"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[features]
+# Test builds only: keep drawing pages while the window is covered, and allow a simulated Option-click.
+test-hooks = []
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
