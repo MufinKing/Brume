@@ -130,17 +130,63 @@ fn patterns(m: &str) -> Vec<String> {
     }
 }
 
-/// What WebKit cannot do for this extension, so a blocker that blocks nothing is not mistaken for protection.
-fn limits(m: &NSDictionary<NSString, AnyObject>) -> Option<&'static str> {
+/// What WebKit has no interface for, by the permission that asks for it, and whether an extension is likely pointless without it.
+/// Found by asking for every permission in macOS 27 and seeing which `chrome.*` objects were there.
+const MISSING: [(&str, &str, bool); 21] = [
+    ("debugger", "controlling pages through developer tools", true),
+    ("proxy", "changing how you connect, as VPNs do", true),
+    ("tabCapture", "recording a tab's sound or picture", true),
+    ("desktopCapture", "recording the screen", true),
+    ("userScripts", "running your own scripts", true),
+    ("contextualIdentities", "container tabs", true),
+    ("sidePanel", "a side panel", true),
+    ("bookmarks", "your bookmarks", false),
+    ("browsingData", "clearing browsing data", false),
+    ("contentSettings", "settings per site", false),
+    ("downloads", "downloads", false),
+    ("fontSettings", "font settings", false),
+    ("history", "your history", false),
+    ("identity", "signing in through the browser", false),
+    ("management", "managing other extensions", false),
+    ("pageCapture", "saving pages", false),
+    ("readingList", "the reading list", false),
+    ("sessions", "recently closed tabs", false),
+    ("tabGroups", "tab groups", false),
+    ("topSites", "your most visited sites", false),
+    ("tts", "reading aloud", false),
+];
+
+fn dict(m: &NSDictionary<NSString, AnyObject>, k: &str) -> Option<Retained<NSDictionary>> {
+    m.objectForKey(&ns(k)).and_then(|v| v.downcast::<NSDictionary>().ok())
+}
+
+/// What the extension asks for that WebKit lacks: what it likely cannot do without, then the rest.
+fn missing(m: &NSDictionary<NSString, AnyObject>) -> (Vec<&'static str>, Vec<&'static str>) {
+    // With a popup too, the panel is only one way in. Blockers use scripts of the user's for extras.
+    let popup = ["action", "browser_action"].iter().any(|k| dict(m, k).is_some_and(|d| d.objectForKey(&ns("default_popup")).is_some()));
+    let asked = |p: &str| asks(m, &[p]) || p == "sidePanel" && dict(m, "sidebar_action").is_some();
+    let (core, rest): (Vec<_>, Vec<_>) = MISSING.iter().filter(|(p, ..)| asked(p) && !(*p == "userScripts" && asks(m, &RULES))).partition(|(p, _, core)| *core && !(*p == "sidePanel" && popup));
+    let words = |v: Vec<&(&str, &'static str, bool)>| v.iter().map(|x| x.1).collect();
+    (words(core), words(rest))
+}
+
+/// What to know before adding this extension, and whether it will probably not work at all.
+fn limits(m: &NSDictionary<NSString, AnyObject>) -> (bool, Vec<String>) {
+    let (core, rest) = missing(m);
+    let mut v = vec![];
+    if !core.is_empty() {
+        v.push(format!("This extension will probably not work in Brume. It relies on features that WebKit, the engine Brume runs on, does not have: {}.", [core.as_slice(), &rest].concat().join(", ")));
+    } else if !rest.is_empty() {
+        v.push(format!("Parts of this extension may not work. WebKit, the engine Brume runs on, does not give extensions: {}.", rest.join(", ")));
+    }
+    // A blocker that blocks nothing must not be mistaken for protection.
     if asks(m, &["webRequestBlocking"]) {
-        return Some("This package will not be able to block or change what sites load: it relies on a feature WebKit does not have. If the extension has a Chrome version, that one may work: Privacy Badger's and Decentraleyes' do, and uBlock Origin Lite replaces uBlock Origin.");
+        v.push("This package will not be able to block or change what sites load: it relies on a feature WebKit does not have. If the extension has a Chrome version, that one may work: Privacy Badger's and Decentraleyes' do, and uBlock Origin Lite replaces uBlock Origin.".into());
+    } else if !asks(m, &RULES) && ["browser_specific_settings", "applications"].iter().any(|k| dict(m, k).is_some_and(|d| d.objectForKey(&ns("gecko")).is_some())) {
+        // Packages with rules are made for both.
+        v.push("This package was made for Firefox. If something does not work, try the Chrome version of the extension.".into());
     }
-    // Some packages are made for both.
-    if asks(m, &RULES) {
-        return None;
-    }
-    let gecko = |k: &str| m.objectForKey(&ns(k)).and_then(|v| v.downcast::<NSDictionary>().ok()).is_some_and(|d| d.objectForKey(&ns("gecko")).is_some());
-    (gecko("browser_specific_settings") || gecko("applications")).then_some("This package was made for Firefox. If something does not work, try the Chrome version of the extension.")
+    (!core.is_empty(), v)
 }
 
 /// The window an extension's request is about. Extensions not allowed in private windows never reach one.
@@ -199,6 +245,12 @@ impl Extensions {
     pub fn list(&self) -> Vec<Item> {
         let c = self.ctx.borrow();
         self.recs.borrow().iter().filter(|r| c.contains_key(&r.id)).map(|r| Item { id: r.id.clone(), name: r.name.clone() }).collect()
+    }
+    /// Why an extension that is on will probably not work.
+    pub fn trouble(&self, id: &str) -> Option<String> {
+        let m = unsafe { self.get(id)?.webExtension().manifest() };
+        let (core, _) = missing(&m);
+        (!core.is_empty()).then(|| format!("Will probably not work in Brume. WebKit does not have: {}.", core.join(", ")))
     }
     fn get(&self, id: &str) -> Option<Retained<WKWebExtensionContext>> {
         self.ctx.borrow().get(id).cloned()
@@ -380,11 +432,12 @@ impl Extensions {
             perms.sort();
             let access = if all { "It can read and change every site you visit.".into() } else if hosts.is_empty() { "It asks for no site access.".to_string() } else { format!("It can read and change: {}{}.", hosts.iter().take(8).cloned().collect::<Vec<_>>().join(", "), if hosts.len() > 8 { format!(", and {} more", hosts.len() - 8) } else { String::new() }) };
             let m = unsafe { x.manifest() };
-            let warn = limits(&m).map(|w| format!("{w}\n\n")).unwrap_or_default();
+            let (broken, warn) = limits(&m);
+            let warn: String = warn.iter().map(|w| format!("{w}\n\n")).collect();
             let body = format!("{warn}{from}Version {version}\n\n{access}\n\nIt uses: {}.", if perms.is_empty() { "nothing else".into() } else { perms.join(", ") });
             let rec = Rec { id: id.clone(), name: name.clone(), version, file: file.clone(), enabled: true, ..Default::default() };
             let dest = dest.clone();
-            ask(&w.ns, &format!("Add {name}?"), &body, &["Add Extension", "Cancel"], None, move |i, _| {
+            ask(&w.ns, &format!("Add {name}?"), &body, &[if broken { "Add Anyway" } else { "Add Extension" }, "Cancel"], None, move |i, _| {
                 if i != 0 {
                     let _ = std::fs::remove_file(&dest);
                     return;
@@ -407,6 +460,7 @@ impl Extensions {
             all: usize,
             swapped: Vec<String>,
             limited: Vec<String>,
+            broken: Vec<String>,
             failed: Vec<String>,
         }
         let list: Vec<Addon> = list.into_iter().filter(|a| a.id != APPLE).collect();
@@ -442,6 +496,9 @@ impl Extensions {
                 }
                 if !f.limited.is_empty() {
                     body += &format!("\n\nWill not be able to block or change what sites load: {}.", f.limited.join(", "));
+                }
+                if !f.broken.is_empty() {
+                    body += &format!("\n\nWill probably not work in Brume, because WebKit lacks features they rely on: {}.", f.broken.join(", "));
                 }
                 body += &failed;
                 let n = f.recs.len();
@@ -490,6 +547,9 @@ impl Extensions {
                             f.swapped.push(name.clone());
                         } else if asks(&manifest, &["webRequestBlocking"]) {
                             f.limited.push(name.clone());
+                        }
+                        if limits(&manifest).0 {
+                            f.broken.push(name.clone());
                         }
                         f.recs.push(Rec { id: id.clone(), name, version, file: file.clone(), enabled, ..Default::default() });
                     }
@@ -971,11 +1031,22 @@ mod tests {
             let v: Retained<NSDictionary<NSString, AnyObject>> = unsafe { Retained::cast_unchecked(v) };
             limits(&v)
         };
-        assert!(read(r#"{"permissions":["storage","webRequestBlocking"]}"#).unwrap().contains("not be able to block"));
-        assert!(read(r#"{"browser_specific_settings":{"gecko":{}}}"#).unwrap().contains("Firefox"));
-        assert!(read(r#"{"permissions":["declarativeNetRequest"],"browser_specific_settings":{"gecko":{}}}"#).is_none());
-        assert!(read(r#"{"permissions":["storage"]}"#).is_none());
-        assert!(read(r#"{"permissions":7,"applications":[]}"#).is_none());
+        let has = |s: &str, broken: bool, words: &str| {
+            let (b, v) = read(s);
+            assert!(b == broken && if words.is_empty() { v.is_empty() } else { v.join(" ").contains(words) }, "{s}: {b} {v:?}");
+        };
+        has(r#"{"permissions":["storage","webRequestBlocking"]}"#, false, "not be able to block");
+        has(r#"{"browser_specific_settings":{"gecko":{}}}"#, false, "Firefox");
+        has(r#"{"permissions":["declarativeNetRequest"],"browser_specific_settings":{"gecko":{}}}"#, false, "");
+        has(r#"{"permissions":["storage"]}"#, false, "");
+        has(r#"{"permissions":7,"applications":[],"action":3}"#, false, "");
+        has(r#"{"permissions":["debugger","tabGroups"]}"#, true, "developer tools, tab groups");
+        has(r#"{"permissions":["bookmarks"]}"#, false, "Parts of this extension");
+        has(r#"{"permissions":["sidePanel"]}"#, true, "side panel");
+        has(r#"{"permissions":["sidePanel"],"action":{"default_popup":"p.html"}}"#, false, "Parts of this extension");
+        has(r#"{"sidebar_action":{}}"#, true, "side panel");
+        has(r#"{"permissions":["userScripts"]}"#, true, "your own scripts");
+        has(r#"{"permissions":["userScripts","declarativeNetRequest"]}"#, false, "");
     }
     #[test]
     fn adapts() {

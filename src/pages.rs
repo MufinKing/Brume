@@ -212,7 +212,7 @@ fn handle(b: &Value, r: Reply) {
         }
         "extensions" => {
             let e = app().ext.errors.borrow();
-            json!(app().ext.recs().iter().map(|x| json!({"id": x.id, "name": x.name, "version": x.version, "enabled": x.enabled, "private": x.private, "error": e.get(&x.id)})).collect::<Vec<_>>())
+            json!(app().ext.recs().iter().map(|x| json!({"id": x.id, "name": x.name, "version": x.version, "enabled": x.enabled, "private": x.private, "error": e.get(&x.id).cloned().or_else(|| app().ext.trouble(&x.id))})).collect::<Vec<_>>())
         }
         "ext_add" => {
             if let Some(w) = win {
