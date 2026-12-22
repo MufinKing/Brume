@@ -117,7 +117,7 @@ Extensions added this way do not update themselves.
 
 ## Limitations
 
-- No passkeys. Apple only allows them in browsers it has approved, which needs a paid developer account. Brume tells websites so, and they can offer another way to sign in.
+- No passkeys. Apple only allows them in browsers it has approved, which needs a paid developer account. Brume tells websites so, and they can offer another way to sign in. An experimental option in Settings, off by default, signs in with a passkey kept on your phone by scanning a QR code. It cannot create passkeys, and its phone connection has had no independent security review.
 - No web notifications.
 - No automatic translation, bookmarks side panel or sync between devices.
 - Some Firefox and Chrome extensions do not work (see above).

@@ -19,6 +19,11 @@ objc2-core-graphics = "0.3.2"
 rusqlite = "0.44"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+# Passkeys from a phone. The copy in vendor/ has small fixes; see BRUME.md there.
+webauthn-authenticator-rs = { path = "vendor/webauthn-authenticator-rs", features = ["cable"] }
+tokio = { version = "1", features = ["rt", "net", "time"] }
+serde_cbor_2 = "0.13"
+psl = "2"
 
 [features]
 # Test builds only: keep drawing pages while the window is covered, and allow a simulated Option-click.

@@ -119,7 +119,7 @@ Les extensions ajoutées ainsi ne se mettent pas à jour toutes seules.
 
 ## Limites
 
-- Pas de clés d'accès (passkeys). Apple ne les autorise que dans les navigateurs qu'il a approuvés, ce qui demande un compte développeur payant. Brume l'indique aux sites, qui peuvent proposer une autre méthode de connexion.
+- Pas de clés d'accès (passkeys). Apple ne les autorise que dans les navigateurs qu'il a approuvés, ce qui demande un compte développeur payant. Brume l'indique aux sites, qui peuvent proposer une autre méthode de connexion. Une option expérimentale dans les réglages, désactivée par défaut, permet de se connecter avec une clé d'accès gardée sur votre téléphone en scannant un QR code. Elle ne peut pas en créer, et sa liaison avec le téléphone n'a pas eu d'audit de sécurité indépendant.
 - Pas de notifications web.
 - Pas de traduction automatique, de panneau latéral de favoris ni de synchronisation entre appareils.
 - Certaines extensions Firefox et Chrome ne fonctionnent pas (voir plus haut).

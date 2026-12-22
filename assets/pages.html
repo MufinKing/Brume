@@ -94,6 +94,7 @@ async function settings(s){
     set('Block ads and trackers','Pages load faster and use less memory.',toggle(c.block_ads,'Block ads and trackers',v=>put('block_ads',v))),
     el('div',{className:'set'},el('div',{},'Filter lists',note),filters),
     set('Offer passwords','Shows a button for Apple Passwords under sign-in fields. Turn it off if you use another password manager.',toggle(c.offer_passwords,'Offer passwords',v=>put('offer_passwords',v))),
+    set('Passkeys from your phone (experimental)','Lets sites ask for a passkey, which you use by scanning a code with your phone. The part that talks to the phone has not had an independent security review. Applies to tabs opened from now on.',toggle(c.passkeys,'Passkeys from your phone',v=>put('passkeys',v))),
     set('Ask sites not to track me','Sends Global Privacy Control, the successor of Do Not Track. Applies to tabs opened from now on.',toggle(c.no_track,'Ask sites not to track me',v=>put('no_track',v))),
     ...c.ad_exceptions.map(h=>set(h,'Ads allowed on this site.',el('button',{onclick:()=>put('ad_exceptions',h)},'Block again'))),
     set('Cookies and site data','Signs you out of every site.',confirmBtn('Clear…','Click again to clear',async b=>{await call('clear_sites');b.textContent='Cleared'})),

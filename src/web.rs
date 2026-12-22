@@ -37,6 +37,8 @@ pub struct Live {
     /// The floating "Add to Brume" button, when the store's page has no place for one.
     pub add: RefCell<Option<Retained<Pan>>>,
     pub quiet: Cell<bool>,
+    /// Times a passkey request from this page was turned down.
+    pub refused: Cell<u32>,
     /// 2 while one of our error pages is on its way, 1 while it shows. Those are not visits.
     pub failed: Cell<u8>,
     /// Text was typed inside an embedded frame, which `BUSY` cannot look into.
@@ -103,7 +105,12 @@ fn add_scripts(u: &WKUserContentController) {
             &WKContentWorld::defaultClientWorld(mtm()),
         )) }
     }
-    unsafe { u.addUserScript(&WKUserScript::initWithSource_injectionTime_forMainFrameOnly(WKUserScript::alloc(mtm()), &ns(NO_PASSKEYS), WKUserScriptInjectionTime::AtDocumentStart, false)) };
+    let mut js = NO_PASSKEYS.to_string();
+    if app().settings.borrow().passkeys {
+        js += ";";
+        js += crate::passkey::PAGE;
+    }
+    unsafe { u.addUserScript(&WKUserScript::initWithSource_injectionTime_forMainFrameOnly(WKUserScript::alloc(mtm()), &ns(&js), WKUserScriptInjectionTime::AtDocumentStart, false)) };
 }
 /// Reads three numbers a page script sent.
 pub fn field_at(s: &str) -> Option<[f64; 3]> {
@@ -218,6 +225,9 @@ pub fn make(win: &Win, id: Id, k: Kind, c: &WKWebViewConfiguration) -> Rc<Live> 
             for n in ["typed", "login", "store"] {
                 c.userContentController().addScriptMessageHandler_contentWorld_name(ProtocolObject::from_ref(&*del), &WKContentWorld::defaultClientWorld(mtm()), &ns(n));
             }
+            if app().settings.borrow().passkeys {
+                c.userContentController().addScriptMessageHandlerWithReply_contentWorld_name(ProtocolObject::from_ref(&*del), &WKContentWorld::pageWorld(mtm()), &ns("passkey"));
+            }
         }
         web.setAllowsBackForwardNavigationGestures(true);
         web.setAllowsMagnification(true);
@@ -233,7 +243,7 @@ pub fn make(win: &Win, id: Id, k: Kind, c: &WKWebViewConfiguration) -> Rc<Live> 
         let bar = Pan::new(rect(0.0, 0.0, 0.0, 2.5));
         clip.addSubview(&bar);
         pane.addSubview(&clip);
-        Rc::new(Live { web, pane, clip, bar, del, kind: k, audio: Cell::new(false), seen: Cell::new(Instant::now()), crashed: Cell::new(None), rules_on: Cell::new(false), dialogs: Cell::new(0), add: RefCell::new(None), adding: Cell::new(false), quiet: Cell::new(false), failed: Cell::new(0), framed: Cell::new(false), tried: Cell::new(None), trimmed: Cell::new(false), spent: Cell::new(None), hot: Cell::new(0) })
+        Rc::new(Live { web, pane, clip, bar, del, kind: k, audio: Cell::new(false), seen: Cell::new(Instant::now()), crashed: Cell::new(None), rules_on: Cell::new(false), dialogs: Cell::new(0), add: RefCell::new(None), adding: Cell::new(false), quiet: Cell::new(false), refused: Cell::new(0), failed: Cell::new(0), framed: Cell::new(false), tried: Cell::new(None), trimmed: Cell::new(false), spent: Cell::new(None), hot: Cell::new(0) })
     }
 }
 
@@ -269,6 +279,7 @@ impl Live {
     }
     /// Must be called once before the view is dropped.
     pub fn detach(&self) {
+        crate::passkey::gone(self.del.ivars().tab);
         unsafe {
             for key in KEYS {
                 self.web.removeObserver_forKeyPath(&self.del, &ns(key));
@@ -381,6 +392,16 @@ define_class!(
                 let at = unsafe { m.body() }.downcast::<NSString>().ok().and_then(|s| field_at(&s.to_string()));
                 w.offer_password(tab, at)
             } else if let Some(l) = w.live(tab) { l.framed.set(true) }
+        }
+    }
+    unsafe impl WKScriptMessageHandlerWithReply for TabDelegate {
+        #[unsafe(method(userContentController:didReceiveScriptMessage:replyHandler:))]
+        fn asked(&self, _c: &WKUserContentController, m: &WKScriptMessage, r: &DynBlock<dyn Fn(*mut AnyObject, *mut NSString)>) {
+            let r = r.copy();
+            match self.ivars().win() {
+                Some(w) => crate::passkey::told(&w, self.ivars().tab, m, r),
+                None => r.call((std::ptr::null_mut(), &raw const *ns("closed") as *mut NSString)),
+            }
         }
     }
 

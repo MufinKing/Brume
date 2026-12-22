@@ -111,6 +111,7 @@ fn handle(b: &Value, r: Reply) {
                     "recent_tabs" => s.recent_tabs = v.as_bool().unwrap_or(false),
                     "look" => s.look = v.as_u64().unwrap_or(0).min(2) as usize,
                     "offer_passwords" => s.offer_passwords = v.as_bool().unwrap_or(true),
+                    "passkeys" => s.passkeys = v.as_bool().unwrap_or(false),
                     "no_track" => s.no_track = v.as_bool().unwrap_or(true),
                     "suggest" => s.suggest = v.as_bool().unwrap_or(false),
                     "block_ads" => s.block_ads = v.as_bool().unwrap_or(true),

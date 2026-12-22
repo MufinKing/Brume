@@ -730,6 +730,8 @@ impl Win {
         l.failed.set(l.failed.get().saturating_sub(1));
         l.dialogs.set(0);
         l.quiet.set(false);
+        l.refused.set(0);
+        crate::passkey::gone(id);
         l.framed.set(false);
         self.web_changed(id, "URL");
         let u = l.url().unwrap_or_default();

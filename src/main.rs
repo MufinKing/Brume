@@ -6,6 +6,7 @@ mod bar;
 mod ext;
 mod model;
 mod pages;
+mod passkey;
 mod sidebar;
 mod store;
 mod update;
@@ -297,6 +298,9 @@ fn step_ws(w: &Rc<Win>, d: isize) {
 }
 
 fn main() {
+    if std::env::args().nth(1).as_deref() == Some("--passkey") {
+        return passkey::helper();
+    }
     let a = NSApplication::sharedApplication(mtm());
     a.setActivationPolicy(NSApplicationActivationPolicy::Regular);
     let d = Delegate::alloc(mtm()).set_ivars(RefCell::default());

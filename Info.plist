@@ -61,6 +61,8 @@
 		<key>NSAllowsLocalNetworking</key>
 		<true/>
 	</dict>
+	<key>NSBluetoothAlwaysUsageDescription</key>
+	<string>Finds your phone when you sign in with a passkey kept on it.</string>
 	<key>NSCameraUsageDescription</key>
 	<string>Lets websites you allow use the camera.</string>
 	<key>NSHighResolutionCapable</key>

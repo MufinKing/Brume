@@ -93,6 +93,8 @@ pub struct Settings {
     pub no_track: bool,
     /// Offer Apple Passwords under sign-in fields.
     pub offer_passwords: bool,
+    /// Experimental: sign in with a passkey kept on a phone, by QR code.
+    pub passkeys: bool,
     /// Sends what is typed to the search engine. Off unless asked for.
     pub suggest: bool,
     /// Page zoom by host, where it is not 100%.
@@ -115,7 +117,7 @@ impl Settings {
 }
 impl Default for Settings {
     fn default() -> Self {
-        Settings { engine: 0, sleep_minutes: 10, block_ads: true, ad_exceptions: vec![], sidebar_width: 240.0, compact: false, compact_hide: 0, tabs: 0, icons_only: false, margin: 8.0, corners: 10.0, row: 36.0, tint: 1.0, top_bar: false, ext_icons: true, new_tab_button: true, close_left: false, recent_tabs: false, motion: false, look: 0, no_track: true, offer_passwords: true, suggest: false, zooms: Default::default(), filters_updated: 0, updates: true, update_later: String::new() }
+        Settings { engine: 0, sleep_minutes: 10, block_ads: true, ad_exceptions: vec![], sidebar_width: 240.0, compact: false, compact_hide: 0, tabs: 0, icons_only: false, margin: 8.0, corners: 10.0, row: 36.0, tint: 1.0, top_bar: false, ext_icons: true, new_tab_button: true, close_left: false, recent_tabs: false, motion: false, look: 0, no_track: true, offer_passwords: true, passkeys: false, suggest: false, zooms: Default::default(), filters_updated: 0, updates: true, update_later: String::new() }
     }
 }
 
