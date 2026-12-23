@@ -1,6 +1,6 @@
 [package]
 name = "brume"
-version = "0.5.0"
+version = "0.5.1"
 edition = "2024"
 description = "A light, vertical-tab browser for macOS"
 license = "MIT"
